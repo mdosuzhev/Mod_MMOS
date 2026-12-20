@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../mod/data.js';
-import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../mod/authoring.js';
-import {recipeRatio} from '../mod/balance.js';
-import {nativeRows,levelRows,previousCount} from '../mod/batch.js';
+import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.6.1/data.js';
+import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../Mod Content Generator V0.6.1/authoring.js';
+import {recipeRatio} from '../Mod Content Generator V0.6.1/balance.js';
+import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.6.1/batch.js';
 function fixture(){
  const sim={unlocks:{},classes:{defs:[{id:1,name:'Танк',armorType:'heavy',availableRoles:['tank'],armamentTypes:['sword']}],weaponTypes:[{key:'sword',mainHand:true,defaultHands:1,offHand:'dualWield',defaultStyle:'melee'}]},abilities:{defs:[{id:2,name:'Коготь',wielder:'mob'},{id:3,name:'Удар',wielder:'player'}]},items:{defs:[{id:4,name:'Руда',kind:'material'},{id:5,name:'Зелье',kind:'consumable'}]},mobDefs:{defs:[{id:6,name:'Волк'}]},mounts:{defs:[{id:7,name:'Лошадь',tier:1,speed:1.3}]},petDefs:{defs:[]},quests:{defs:[]},reputations:{defs:[{id:8,name:'Гильдия'}]},achievements:{defs:[]},titles:{defs:[{id:9,text:'Славный'}]},professions:{defs:[{id:10,name:'Алхимия',recipes:[{id:11,name:'Зелье',requiredLevel:1,outputItemId:5}],gatherables:[]}]},gearSets:{defs:[]},symbols:{defs:[]},races:{defs:[]},settlements:[{id:12,kind:'city',name:'Столица',features:['questGiver']},{id:13,kind:'town',name:'Деревня',features:[]}],npcs:[],mobSpawners:[{id:14,mobDefId:6,x:10,y:15,minLevel:1,maxLevel:5,maxMobs:3}]};
  const game={};let counter=100;let writes=0;
