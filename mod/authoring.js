@@ -2,6 +2,7 @@
 // and for local quest bindings that cannot travel in a portable pack.
 // No gameplay mutation until commitDataPlan; only newly allocated definitions are edited.
 import { definitions, generateData } from './data.js';
+import { adjustRecipe, recipeRatio } from './balance.js';
 const ordered=x=>Array.isArray(x)?x.map(ordered):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,ordered(x[k])])):x;
 const fingerprint=x=>JSON.stringify(ordered(x));
 const nameOf=d=>d.name??d.text;
@@ -10,7 +11,7 @@ const specs={
  mounts:['createMount','updateMount','deleteMount'],pets:['createPetDef','updatePetDef','deletePetDef'],
  quests:['createQuest','updateQuest','deleteQuest'],reputations:['createReputation','updateReputation','deleteReputation'],
  achievements:['createAchievement','updateAchievement','deleteAchievement'],titles:['createTitle','updateTitle','deleteTitle'],
- professions:['createProfession','updateProfession','deleteProfession'],gearSets:['createGearSet','updateGearSet','deleteGearSet']
+ professions:['createProfession','updateProfession','deleteProfession'],gearSets:['createGearSet','updateGearSet','deleteGearSet'],symbols:['createSymbol','updateSymbol','deleteSymbol']
 };
 const byId=(mmos,catalog,id)=>definitions(mmos.state.sim,catalog).find(d=>d.id===id);
 const fail=s=>{throw Error(s);};
@@ -35,7 +36,10 @@ export function prepareDataPlan(mmos,mode,rows,opt){
  const fresh=generateData(mmos.state.sim,mode,opt);
  if(fingerprint(fresh)!==fingerprint(rows))fail('Игровые зависимости или параметры изменились. Сгенерируйте снова.');
  requireVerbs(mmos,mode,rows);uniqueNames(mmos,mode,rows);
- return {mode,opt,rows,signature:fingerprint(rows),kind:'authoring'};
+ const notes=[];
+ const calibrated=rows.map(row=>{if(!row.extra.recipe)return row;const output=byId(mmos,'items',row.extra.recipe.outputItemId);const r=adjustRecipe(mmos.game,row.extra.recipe,output?.kind==='gear'?1:Math.max(1,Math.min(4,output?.stackSize||1)));notes.push(row.name+': '+r.note);return {...row,extra:{...row.extra,recipe:r.recipe}};});
+ if(rows.some(r=>r.patch.kind==='gear'||r.extra.pieces))notes.push(typeof mmos.game.fitItemsToTarget==='function'?'Экипировка: после создания штатная подгонка к уровню и редкости.':'Экипировка: штатная подгонка недоступна, баланс не подтверждён.');
+ return {mode,opt,rows,calibrated,notes,signature:fingerprint(calibrated),kind:'authoring'};
 }
 // Compare authored fields without requiring optional zero/empty defaults to be stored.
 function diffs(actual,expected,path=''){
@@ -67,7 +71,7 @@ export function commitDataPlan(mmos,prepared){
  const {mode,rows,opt}=prepared;
  const current=prepareDataPlan(mmos,mode,rows,opt);
  if(current.signature!==prepared.signature)fail('Предпросмотр устарел, выполните проверку повторно.');
- const created=[],results={};
+ const created=[],results={},balanceNotes=[];
  function track(catalog,id){
   if(!created.some(x=>x.catalog===catalog&&x.id===id))created.push({catalog,id});
  }
@@ -89,13 +93,18 @@ export function commitDataPlan(mmos,prepared){
   if(result?.droppedClassIds?.length)fail('Игра сняла ограничение класса с '+p.name);
   // Price/stack normalization is visible from the created definition, and no new graphic is assigned.
   verify(byId(mmos,'items',id),p,p.name);
+  if(p.kind==='gear'&&typeof mmos.game.fitItemsToTarget==='function'){
+   mmos.game.fitItemsToTarget([id]);
+   const {effects,...identity}=p;verify(byId(mmos,'items',id),identity,p.name);
+   const power=mmos.game.gearStrength?.(id);balanceNotes.push(p.name+': '+(power?.kind==='ok'?power.score.toFixed(2)+' / '+power.target.toFixed(2)+' ('+power.verdict+')':'сила не определена'));
+  }
   return id;
  }
  try{
-  for(const row of rows){
+  for(const row of current.calibrated){
    const p=row.patch,e=row.extra;
    if(mode==='items'){patchItem(p);continue;}
-   const id=allocate(mode,mode==='gearSets'?[p.name]:[]);
+   const id=allocate(mode,mode==='gearSets'?[p.name]:mode==='symbols'?[p]:[]);
    if(mode==='quests'){
     mmos.game.updateQuest(id,p);
     verify(byId(mmos,mode,id),p,row.name);
@@ -116,6 +125,12 @@ export function commitDataPlan(mmos,prepared){
      const recipeId=mmos.game.createRecipe(id,e.recipe);
      const recipe=byId(mmos,mode,id)?.recipes?.find(r=>r.id===recipeId);
      verify(recipe,e.recipe,row.name+' — рецепт');
+     let econ=mmos.game.recipeEconomics?.(recipeId);
+     if(econ&&typeof mmos.game.updateRecipe==='function'){
+      const output=byId(mmos,'items',e.recipe.outputItemId),ratio=recipeRatio(econ.inputs?.[0]?.unitPrice,econ.outputUnitPrice,output?.kind==='gear'?1:Math.max(1,Math.min(4,output?.stackSize||1)));
+      if(ratio){const adjusted={inputs:[{...e.recipe.inputs[0],qty:ratio.qty}],outputQty:ratio.outputQty};mmos.game.updateRecipe(recipeId,adjusted);verify(byId(mmos,mode,id)?.recipes?.find(r=>r.id===recipeId),adjusted,row.name+' — баланс рецепта');econ=mmos.game.recipeEconomics(recipeId);}
+     }
+     balanceNotes.push(row.name+': '+(econ?.outputValue>0?'фактическая маржа '+Math.round(100*(1-econ.inputCost/econ.outputValue))+'% (до комиссий)':'экономика не подтверждена'));
     }else{
      // The official createGatherable also allocates its item. Track it in case the update fails.
      const previousItems=new Set(definitions(mmos.state.sim,'items').map(x=>x.id));
@@ -142,6 +157,7 @@ export function commitDataPlan(mmos,prepared){
    }
   }
   for(const x of created)(results[x.catalog]||(results[x.catalog]=[])).push(x.id);
+  Object.defineProperty(results,'balanceNotes',{value:balanceNotes,enumerable:false});
   return results;
  }catch(error){
   const remaining=[];
