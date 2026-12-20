@@ -71,8 +71,9 @@ function construct(mmos, concepts, source, src, mode) {
  const roleField=pickField(classSample,['availableRoles','roleRefs','roles'],'availableRoles');
  const weaponField=pickField(classSample,['armamentTypes','weaponTypeRefs','armamentRefs','weaponTypes'],'armamentTypes');
  const classField=pickField(abilitySample,['classRefs','classes','classIds'],mode.classField);
- const parentField=pickField(subclassSample,['classRef','class','classId'],mode.parentField);
- const abilityField=pickField(subclassSample,['abilityRefs','abilities','abilityIds'],mode.abilityField);
+ const parentField=pickField(subclassSample,['class','classRef','classId'],mode.parentField);
+ const abilityField=pickField(subclassSample,['abilities','abilityRefs','abilityIds'],mode.abilityField);
+ const petField=pickField(classSample,['pets','petRefs','petIds'],'pets');
  const roleValue=(r)=>mode.portable?mapValue(r,'roles',source):r;
  const weaponValue=(w)=>mode.portable?mapValue(w,'weaponTypes',source):w;
  function addAbility(a,c,sub) {
@@ -83,8 +84,10 @@ function construct(mmos, concepts, source, src, mode) {
  }
  for(const c of concepts){
    const {symbol,selected}=classVisual(src,c);
-   const d={name:c.name,symbol,color:c.color,resourceMode:'recoverable',resourceName:c.resource,resourceColor:c.color,attackColor:c.color,magicVisual:'bolt',attackStyle:c.style,armorType:c.armor,dualWield:false,allowsPet:false,petIds:[],tamesPets:false,released:false,expansionIndex:null};
+   const d={name:c.name,symbol,color:c.color,resourceMode:'recoverable',resourceName:c.resource,resourceColor:c.color,attackColor:c.color,magicVisual:'bolt',attackStyle:c.style,armorType:c.armor,dualWield:false,allowsPet:false,tamesPets:false,released:false,expansionIndex:null};
    d[roleField]=[roleValue(c.role)];d[weaponField]=selected.map(weaponValue);
+   // The portable class adapter requires a pets array even when no pets are allowed.
+   d[petField]=[];
    put('classes',c.key,d);expected.classes.push({key:c.key,def:d,role:c.role,weapons:selected});
    for(const a of c.abilities)addAbility(a,c,null);
    for(const sub of c.subclasses){
@@ -117,7 +120,7 @@ export function checkPlan(plan,preview,expected) {
  if(!plan||!preview)return ['Нет плана импорта.'];
  if(arr(plan.warnings).length)problems.push('Предупреждения: '+fmt(plan.warnings));
  if(arr(preview.catalogs).some(c=>c.locked))problems.push('Разделы контента заблокированы в текущем сценарии.');
- if(arr(plan.collections).length||arr(plan.instanceTemplates).length||plan.menuSettings||arr(plan.builtinWeaponTypeEdits).length)problems.push('План затрагивает лишние настройки или объекты мира.');
+ if(arr(plan.collections).length||arr(plan.instanceTemplates).length||(plan.menuSettings&&Object.keys(plan.menuSettings).length)||arr(plan.builtinWeaponTypeEdits).length)problems.push('План затрагивает лишние настройки или объекты мира.');
  for(const [catalog,rows] of Object.entries(plan.defs||{}))if(!expected[catalog]&&arr(rows).length)problems.push('Неожиданные новые записи '+catalog);
  const ids={};for(const catalog of Object.keys(expected)){
    const actual=arr(plan.defs?.[catalog]);ids[catalog]=new Map(actual.map(r=>[r.key,r.id]));
@@ -145,15 +148,28 @@ export function prepareImport(mmos,concepts,opt) {
  const src=registry(mmos.state.sim), source=exported(mmos,src);
  // Declarations expose destination types but not the portable adapter's manifest. Use exported
  // field names where possible, and probe bounded alternatives ONLY in the non-mutating planner.
- const failures=[];
- for(const portable of [false,true])for(const classField of ['classRefs','classIds','classes'])for(const [parentField,abilityField] of [['classRef','abilityRefs'],['classId','abilityIds'],['class','abilities']]){
+ const failures=[], plannedFailures=[];
+ for(const portable of [false,true])for(const classField of ['classRefs','classIds','classes'])for(const [parentField,abilityField] of [['class','abilities'],['classRef','abilityRefs'],['classId','abilityIds']]){
    const {pack,expected}=construct(mmos,concepts,source,src,{...opt,portable,classField,parentField,abilityField});
    const raw=JSON.stringify(pack);
    const r=mmos.game.planContentPackImport(raw,{matchMode:'smart'});
-   if(r?.errors){failures.push(fmt(r.errors));continue;}
+   if(r?.errors){failures.push(r.errors);continue;}
    const issues=checkPlan(r?.plan,r?.preview,expected);
    if(!issues.length)return {raw,plan:r.plan,preview:r.preview,expected};
-   failures.push(issues.join('; '));
+   plannedFailures.push(issues);
  }
- fail('Игра не подтвердила формат или связи. Импорт заблокирован.\n'+[...new Set(failures)].slice(0,3).join('\n'));
+ // Prefer diagnostics from a structurally valid pack over rejected schema probes.
+ if(plannedFailures.length){
+   const best=plannedFailures.sort((a,b)=>a.length-b.length)[0];
+   fail('Формат принят игрой, но проверка плана не пройдена. Импорт заблокирован.\n'+best.slice(0,20).join('\n')+(best.length>20?'\n… ещё '+(best.length-20):''));
+ }
+ const best=failures.sort((a,b)=>a.length-b.length)[0]||[];
+ const groups=new Map();
+ for(const e of best){
+   const k=[e.code,e.catalog,e.field].filter(Boolean).join(' / ');
+   const prev=groups.get(k);
+   if(prev)prev.count++;else groups.set(k,{count:1,example:e});
+ }
+ fail('Игра не подтвердила формат или связи. Импорт заблокирован.\n'+[...groups].slice(0,20).map(([k,v])=>k+' (×'+v.count+'): '+JSON.stringify(v.example)).join('\n'));
+
 }
