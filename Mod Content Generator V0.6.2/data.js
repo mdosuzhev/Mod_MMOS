@@ -11,6 +11,11 @@ export function definitions(sim,catalog){
  const retired=new Set(list(sim.contentPacks?.installations).filter(p=>p.enabled===false).flatMap(p=>Object.values(p.entries?.[catalog]||{})));
  return rawDefinitions(sim,catalog).filter(d=>!d.unavailable&&!retired.has(d.id)&&(catalog!=='subclasses'||definitions(sim,'classes').some(c=>c.id===d.classId)));
 }
+// Symbols Workshop stores geometry in a 24 × 24 box, not SVG's 100-unit design space.
+export function symbolPrims24(prims){
+ const scale=v=>Math.max(0,Math.min(24,Math.round(v*24/100)));
+ return prims.map(p=>({...p,...(p.pts?{pts:p.pts.map(scale)}:{x:scale(p.x),y:scale(p.y),r:Math.max(1,scale(p.r))}),...(p.w==null?{}:{w:Math.max(1,scale(p.w))})}));
+}
 export function activeWeapons(sim){
  const retired=new Set(list(sim.contentPacks?.installations).filter(p=>p.enabled===false).flatMap(p=>Object.values(p.entries?.weaponTypes||{})).flatMap(id=>[String(id),'wt-'+id]));
  return list(sim.classes?.weaponTypes).filter(w=>!w.unavailable&&!retired.has(w.key));
@@ -181,7 +186,7 @@ export function generateData(sim,mode,opt){
    const color=['#6ea8fe','#d9a441','#b06ae3','#45b88a','#c75a62'][Math.floor(rnd()*5)];
    const outlines={shield:[{k:'g',pts:[20,15,80,15,75,60,50,85,25,60],w:5,c:color},{k:'l',pts:[35,40,50,55,65,35],w:5}],star:[{k:'g',pts:Array.from({length:10},(_,j)=>{const a=-Math.PI/2+j*Math.PI/5,r=j%2?18:38;return [Math.round(50+r*Math.cos(a)),Math.round(50+r*Math.sin(a))];}).flat(),w:4,c:color},{k:'c',x:50,y:50,r:9,w:3}],rune:[{k:'g',pts:[50,12,84,50,50,88,16,50],w:4,c:color},{k:'l',pts:[50,26,50,74,32,55,68,35],w:4}]};
    if(!outlines[shape])throw Error('Неизвестный вид символа.');
-   name=makeName(stem+' '+({shield:'герб',star:'звезда',rune:'знак'}[shape]));patch={name,prims:outlines[shape]};
+   name=makeName(stem+' '+({shield:'герб',star:'звезда',rune:'знак'}[shape]));patch={name,prims:symbolPrims24(outlines[shape])};
   }else if(mode==='titles'){
    const position=kind==='mixed'?(i%2?'suffix':'prefix'):kind;
    name=makeName(position==='prefix'?noun+' '+stem.toLowerCase():'из '+stem.toLowerCase()+' дозора');

@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.6.1/data.js';
-import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../Mod Content Generator V0.6.1/authoring.js';
-import {recipeRatio} from '../Mod Content Generator V0.6.1/balance.js';
-import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.6.1/batch.js';
+import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.6.2/data.js';
+import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../Mod Content Generator V0.6.2/authoring.js';
+import {recipeRatio} from '../Mod Content Generator V0.6.2/balance.js';
+import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.6.2/batch.js';
 function fixture(){
  const sim={unlocks:{},classes:{defs:[{id:1,name:'Танк',armorType:'heavy',availableRoles:['tank'],armamentTypes:['sword']}],weaponTypes:[{key:'sword',mainHand:true,defaultHands:1,offHand:'dualWield',defaultStyle:'melee'}]},abilities:{defs:[{id:2,name:'Коготь',wielder:'mob'},{id:3,name:'Удар',wielder:'player'}]},items:{defs:[{id:4,name:'Руда',kind:'material'},{id:5,name:'Зелье',kind:'consumable'}]},mobDefs:{defs:[{id:6,name:'Волк'}]},mounts:{defs:[{id:7,name:'Лошадь',tier:1,speed:1.3}]},petDefs:{defs:[]},quests:{defs:[]},reputations:{defs:[{id:8,name:'Гильдия'}]},achievements:{defs:[]},titles:{defs:[{id:9,text:'Славный'}]},professions:{defs:[{id:10,name:'Алхимия',recipes:[{id:11,name:'Зелье',requiredLevel:1,outputItemId:5}],gatherables:[]}]},gearSets:{defs:[]},symbols:{defs:[]},races:{defs:[]},settlements:[{id:12,kind:'city',name:'Столица',features:['questGiver']},{id:13,kind:'town',name:'Деревня',features:[]}],npcs:[],mobSpawners:[{id:14,mobDefId:6,x:10,y:15,minLevel:1,maxLevel:5,maxMobs:3}]};
  const game={};let counter=100;let writes=0;
@@ -15,6 +15,12 @@ function fixture(){
   game['update'+suffix]=(id,p)=>{writes++;Object.assign(get(cat,id),structuredClone(p));};
   game['delete'+suffix]=(id)=>{writes++;sim[catalogMap[cat]].defs=sim[catalogMap[cat]].defs.filter(d=>d.id!==id);};
  }
+ // Model the engine's observed symbol clamp on both native creation and updates.
+ const clamp=v=>Math.min(24,Math.max(0,Math.round(v)));
+ const clampPrims=ps=>ps.map(p=>({...p,...(p.pts?{pts:p.pts.map(clamp)}:{x:clamp(p.x),y:clamp(p.y),r:clamp(p.r)}),...(p.w===undefined?{}:{w:clamp(p.w)})}));
+ const createSymbol=game.createSymbol,updateSymbol=game.updateSymbol;
+ game.createSymbol=p=>createSymbol({...p,prims:clampPrims(p.prims)});
+ game.updateSymbol=(id,p)=>updateSymbol(id,{...p,prims:clampPrims(p.prims)});
  sim.classes.subclasses=[];
  game.createSubclass=parent=>{writes++;const id=counter++;sim.classes.subclasses.push({id,classId:parent,released:false});return id;};
  game.updateSubclass=(id,p)=>{writes++;Object.assign(sim.classes.subclasses.find(d=>d.id===id),structuredClone(p));};
@@ -208,4 +214,16 @@ test('wrong backing item price still rejects and rolls back newly created defini
  mmos.game.updateGatherable=(id,p)=>update(id,{...p,vendorPrice:999});
  assert.throws(()=>commitDataPlan(mmos,prepareDataPlan(mmos,'professions',generateData(sim,'professions',opt),opt)),/цена предмета ресурса/);
  assert.deepEqual(sim,old);
+});
+
+test('reported seed: four classes now survive symbol geometry clamp and can seed a level bundle',()=>{
+ const {sim,mmos}=fixture();sim.classes.defs=[];sim.abilities.defs=[];
+ sim.classes.weaponTypes.push({key:'staff',mainHand:true,defaultHands:2,defaultStyle:'magic',offHand:'no'},{key:'bow',mainHand:true,defaultHands:2,defaultStyle:'ranged',offHand:'no'});
+ const opt={mode:'classes',count:4,seed:parseInt('gsn5v0',36),subclasses:0,dualMode:'auto',autoAbilities:true};
+ const build=()=>nativeRows(sim,'classes',opt);
+ assert.throws(()=>levelRows(sim,{level:1,levelMax:5,seed:1}),/Сначала создайте/);
+ const result=commitDataPlan(mmos,prepareBatchPlan(mmos,build(),build));
+ assert.equal(result.classes.length,4);assert.equal(result.symbols.length,4);
+ assert.ok(sim.symbols.defs.every(s=>s.prims.every(p=>p.pts?p.pts.every(x=>Number.isInteger(x)&&x>=0&&x<=24):[p.x,p.y,p.r].every(x=>Number.isInteger(x)&&x>=0&&x<=24))));
+ assert.equal(levelRows(sim,{level:1,levelMax:5,seed:1}).filter(r=>r.catalog==='gearSets').length,8);
 });
