@@ -1,7 +1,8 @@
 // Public operator editor verbs for catalogs whose portable schemas are not in the SDK,
 // and for local quest bindings that cannot travel in a portable pack.
 // No gameplay mutation until commitDataPlan; only newly allocated definitions are edited.
-import { definitions, generateData } from './data.js';
+import { definitions, rawDefinitions, generateData } from './data.js';
+import { expandDataRows } from './batch.js';
 import { adjustRecipe, recipeRatio } from './balance.js';
 const ordered=x=>Array.isArray(x)?x.map(ordered):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,ordered(x[k])])):x;
 const fingerprint=x=>JSON.stringify(ordered(x));
@@ -11,23 +12,23 @@ const specs={
  mounts:['createMount','updateMount','deleteMount'],pets:['createPetDef','updatePetDef','deletePetDef'],
  quests:['createQuest','updateQuest','deleteQuest'],reputations:['createReputation','updateReputation','deleteReputation'],
  achievements:['createAchievement','updateAchievement','deleteAchievement'],titles:['createTitle','updateTitle','deleteTitle'],
- professions:['createProfession','updateProfession','deleteProfession'],gearSets:['createGearSet','updateGearSet','deleteGearSet'],symbols:['createSymbol','updateSymbol','deleteSymbol']
+ professions:['createProfession','updateProfession','deleteProfession'],gearSets:['createGearSet','updateGearSet','deleteGearSet'],symbols:['createSymbol','updateSymbol','deleteSymbol'],classes:['createClass','updateClass','deleteClass'],subclasses:['createSubclass','updateSubclass','deleteSubclass'],abilities:['createAbility','updateAbility','deleteAbility'],races:['createRace','updateRace','deleteRace']
 };
-const byId=(mmos,catalog,id)=>definitions(mmos.state.sim,catalog).find(d=>d.id===id);
+const byId=(mmos,catalog,id)=>rawDefinitions(mmos.state.sim,catalog).find(d=>d.id===id);
 const fail=s=>{throw Error(s);};
 function requireVerbs(mmos,mode,rows){
  const required=[...specs[mode]];
- if(mode==='quests')required.push('setQuestGiver');
+ if(mode==='quests'&&rows.some(r=>r.extra.giver))required.push('setQuestGiver');
  if(mode==='achievements')required.push('patchCriteria','patchOptions','patchReward');
- if(mode==='professions')required.push(...(rows.some(r=>r.extra.recipe)?['createRecipe']:['createGatherable','updateGatherable','deleteItem']));
+ if(mode==='professions')required.push(...(rows.some(r=>r.extra.recipe||r.extra.recipes?.length)?['createRecipe']:['createGatherable','updateGatherable','deleteItem']));
  if(mode==='gearSets')required.push('createItem','updateItem','deleteItem','assignItemToSet');
  for(const k of required)if(typeof mmos.game[k]!=='function')fail('Игровой API не поддерживает '+k+'.');
 }
 function uniqueNames(mmos,mode,rows){
- const existing=new Set(definitions(mmos.state.sim,mode).map(nameOf));
+ const existing=new Set(rawDefinitions(mmos.state.sim,mode).map(nameOf));
  for(const row of rows){if(existing.has(row.name))fail('Такое имя уже существует: '+row.name+'. Измените seed.');existing.add(row.name);}
  if(mode==='gearSets'){
-  const items=new Set(definitions(mmos.state.sim,'items').map(nameOf));
+  const items=new Set(rawDefinitions(mmos.state.sim,'items').map(nameOf));
   for(const row of rows)for(const p of row.extra.pieces){if(items.has(p.name))fail('Предмет уже существует: '+p.name);items.add(p.name);}
  }
 }
@@ -39,7 +40,8 @@ export function prepareDataPlan(mmos,mode,rows,opt){
  const notes=[];
  const calibrated=rows.map(row=>{if(!row.extra.recipe)return row;const output=byId(mmos,'items',row.extra.recipe.outputItemId);const r=adjustRecipe(mmos.game,row.extra.recipe,output?.kind==='gear'?1:Math.max(1,Math.min(4,output?.stackSize||1)));notes.push(row.name+': '+r.note);return {...row,extra:{...row.extra,recipe:r.recipe}};});
  if(rows.some(r=>r.patch.kind==='gear'||r.extra.pieces))notes.push(typeof mmos.game.fitItemsToTarget==='function'?'Экипировка: после создания штатная подгонка к уровню и редкости.':'Экипировка: штатная подгонка недоступна, баланс не подтверждён.');
- return {mode,opt,rows,calibrated,notes,signature:fingerprint(calibrated),kind:'authoring'};
+ const batch=expandDataRows(mode,calibrated);validateBatch(mmos,batch);
+ return {mode,opt,rows,calibrated:batch,notes,signature:fingerprint(batch),kind:'authoring'};
 }
 // Compare authored fields without requiring optional zero/empty defaults to be stored.
 function diffs(actual,expected,path=''){
@@ -67,19 +69,43 @@ function verify(actual,expected,label){
  const problem=diffs(actual,expected);
  if(problem.length)fail('Игра изменила параметры '+label+': '+problem.slice(0,8).join(', '));
 }
+function validateBatch(mmos,rows){
+ if(!rows.length)fail('Новых записей нет: выбранный набор уже создан.');
+ const available=new Set(),names=new Map();
+ function walk(x){if(!x||typeof x!=='object')return;if(x.$ref){if(!available.has(x.$ref))fail('Не найдена зависимость плана: '+x.$ref);return;}for(const v of Object.values(x))walk(v);}
+ for(const r of rows){
+  if(!specs[r.catalog])fail('Неизвестный каталог '+r.catalog);
+  requireVerbs(mmos,r.catalog,[r]);walk(r.patch);walk(r.extra);
+  if(available.has(r.key))fail('Повтор ключа '+r.key);
+  if(!names.has(r.catalog))names.set(r.catalog,new Set(rawDefinitions(mmos.state.sim,r.catalog).map(nameOf)));
+  const n=names.get(r.catalog);if(n.has(r.name))fail('Такое имя уже существует: '+r.name);n.add(r.name);
+  if(r.catalog==='gearSets'){if(!names.has('items'))names.set('items',new Set(rawDefinitions(mmos.state.sim,'items').map(nameOf)));for(const p of r.extra.pieces){if(names.get('items').has(p.name))fail('Предмет уже существует: '+p.name);names.get('items').add(p.name);}}
+  available.add(r.key);
+  for(const key of [...(r.extra.pieceKeys||[]),r.extra.gatherKey,r.extra.resourceKey,r.extra.recipeKey].filter(Boolean)){if(available.has(key))fail('Повтор ключа '+key);available.add(key);}
+ }
+}
+export function prepareBatchPlan(mmos,rows,build,notes=[]){
+ const fresh=build();if(fingerprint(fresh)!==fingerprint(rows))fail('Игровые зависимости или параметры изменились. Сгенерируйте снова.');
+ validateBatch(mmos,rows);
+ return {kind:'authoring',mode:'batch',rows,calibrated:rows,build,notes,signature:fingerprint(rows)};
+}
 export function commitDataPlan(mmos,prepared){
  const {mode,rows,opt}=prepared;
- const current=prepareDataPlan(mmos,mode,rows,opt);
+ const current=mode==='batch'?prepareBatchPlan(mmos,rows,prepared.build,prepared.notes):prepareDataPlan(mmos,mode,rows,opt);
  if(current.signature!==prepared.signature)fail('Предпросмотр устарел, выполните проверку повторно.');
- const created=[],results={},balanceNotes=[];
+ return commitRows(mmos,current.calibrated);
+}
+function commitRows(mmos,rows){
+ const created=[],results={},balanceNotes=[],ids=new Map();
+ function resolve(x){if(!x||typeof x!=='object')return x;if(x.$ref){if(!ids.has(x.$ref))fail('Не создана зависимость '+x.$ref);return x.prefix?x.prefix+ids.get(x.$ref):ids.get(x.$ref);}if(Array.isArray(x))return x.map(resolve);return Object.fromEntries(Object.entries(x).map(([k,v])=>[k,resolve(v)]));}
  function track(catalog,id){
   if(!created.some(x=>x.catalog===catalog&&x.id===id))created.push({catalog,id});
  }
  function allocate(catalog,args=[]){
-  const before=new Set(definitions(mmos.state.sim,catalog).map(d=>d.id));
+  const before=new Set(rawDefinitions(mmos.state.sim,catalog).map(d=>d.id));
   let id,error;
   try{id=mmos.game[specs[catalog][0]](...args);}catch(e){error=e;}
-  const added=definitions(mmos.state.sim,catalog).filter(d=>!before.has(d.id));
+  const added=rawDefinitions(mmos.state.sim,catalog).filter(d=>!before.has(d.id));
   for(const d of added)track(catalog,d.id);
   if(error)throw error;
   if(added.length!==1||!added.some(d=>d.id===id))fail('API не подтвердил создание '+catalog+'.');
@@ -101,15 +127,15 @@ export function commitDataPlan(mmos,prepared){
   return id;
  }
  try{
-  for(const row of current.calibrated){
-   const p=row.patch,e=row.extra;
-   if(mode==='items'){patchItem(p);continue;}
-   const id=allocate(mode,mode==='gearSets'?[p.name]:mode==='symbols'?[p]:[]);
+  for(const row of rows){
+   const mode=row.catalog,p=resolve(row.patch),e=resolve(row.extra);
+   if(mode==='items'){ids.set(row.key,patchItem(p));continue;}
+   const id=allocate(mode,mode==='gearSets'?[p.name]:mode==='symbols'?[p]:mode==='subclasses'?[e.parent]:[]);ids.set(row.key,id);
+   if(mode==='subclasses')verify(byId(mmos,mode,id),{classId:e.parent,released:false},row.name);
    if(mode==='quests'){
     mmos.game.updateQuest(id,p);
     verify(byId(mmos,mode,id),p,row.name);
-    mmos.game.setQuestGiver(id,e.giver,true);
-    verify(byId(mmos,mode,id),{givers:[e.giver]},row.name+' — выдающий');
+    if(e.giver){mmos.game.setQuestGiver(id,e.giver,true);verify(byId(mmos,mode,id),{givers:[e.giver]},row.name+' — выдающий');}
    }else if(mode==='achievements'){
     const {name,description,criteria,mode:logic,points,holderCap,hidden,reward}=p;
     mmos.game.updateAchievement(id,{name,description});
@@ -121,16 +147,20 @@ export function commitDataPlan(mmos,prepared){
     verify(byId(mmos,mode,id),{criteria,mode:logic},row.name+' — критерии');
    }else if(mode==='professions'){
     mmos.game.updateProfession(id,p);verify(byId(mmos,mode,id),p,row.name);
-    if(e.recipe){
-     const recipeId=mmos.game.createRecipe(id,e.recipe);
+    if(e.recipe||e.recipes?.length){
+     for(const [recipeIndex,recipeDraft] of (e.recipes||[e.recipe]).entries()){
+     const outputDraft=byId(mmos,'items',recipeDraft.outputItemId);
+     const calibrated=adjustRecipe(mmos.game,recipeDraft,outputDraft?.kind==='gear'?1:Math.max(1,Math.min(4,outputDraft?.stackSize||1))).recipe;
+     const recipeId=mmos.game.createRecipe(id,calibrated);if(e.recipeKey&&recipeIndex===0)ids.set(e.recipeKey,recipeId);
      const recipe=byId(mmos,mode,id)?.recipes?.find(r=>r.id===recipeId);
-     verify(recipe,e.recipe,row.name+' — рецепт');
+     verify(recipe,calibrated,row.name+' — рецепт');
      let econ=mmos.game.recipeEconomics?.(recipeId);
      if(econ&&typeof mmos.game.updateRecipe==='function'){
-      const output=byId(mmos,'items',e.recipe.outputItemId),ratio=recipeRatio(econ.inputs?.[0]?.unitPrice,econ.outputUnitPrice,output?.kind==='gear'?1:Math.max(1,Math.min(4,output?.stackSize||1)));
-      if(ratio){const adjusted={inputs:[{...e.recipe.inputs[0],qty:ratio.qty}],outputQty:ratio.outputQty};mmos.game.updateRecipe(recipeId,adjusted);verify(byId(mmos,mode,id)?.recipes?.find(r=>r.id===recipeId),adjusted,row.name+' — баланс рецепта');econ=mmos.game.recipeEconomics(recipeId);}
+      const output=byId(mmos,'items',recipeDraft.outputItemId),ratio=recipeRatio(econ.inputs?.[0]?.unitPrice,econ.outputUnitPrice,output?.kind==='gear'?1:Math.max(1,Math.min(4,output?.stackSize||1)));
+      if(ratio){const adjusted={inputs:[{...recipeDraft.inputs[0],qty:ratio.qty}],outputQty:ratio.outputQty};mmos.game.updateRecipe(recipeId,adjusted);verify(byId(mmos,mode,id)?.recipes?.find(r=>r.id===recipeId),adjusted,row.name+' — баланс рецепта');econ=mmos.game.recipeEconomics(recipeId);}
      }
      balanceNotes.push(row.name+': '+(econ?.outputValue>0?'фактическая маржа '+Math.round(100*(1-econ.inputCost/econ.outputValue))+'% (до комиссий)':'экономика не подтверждена'));
+     }
     }else{
      // The official createGatherable also allocates its item. Track it in case the update fails.
      const previousItems=new Set(definitions(mmos.state.sim,'items').map(x=>x.id));
@@ -142,12 +172,13 @@ export function commitDataPlan(mmos,prepared){
      mmos.game.updateGatherable(gatherId,e.gather);
      const gather=byId(mmos,mode,id)?.gatherables?.find(g=>g.id===gatherId);
      verify(gather,e.gather,row.name+' — ресурс');
+     if(e.gatherKey)ids.set(e.gatherKey,gatherId);if(e.resourceKey)ids.set(e.resourceKey,gather?.itemId);
      if(!gather||!byId(mmos,'items',gather.itemId)||previousItems.has(gather.itemId))fail('Не создан собственный предмет ресурса.');
     }
    }else if(mode==='gearSets'){
     mmos.game.updateGearSet(id,p);verify(byId(mmos,mode,id),p,row.name);
-    for(const piece of e.pieces){
-     const itemId=patchItem(piece);
+    for(const [i,piece] of e.pieces.entries()){
+     const itemId=patchItem(piece);if(e.pieceKeys?.[i])ids.set(e.pieceKeys[i],itemId);
      if(mmos.game.assignItemToSet(itemId,id)!=='ok')fail('Не удалось включить предмет в комплект.');
      verify(byId(mmos,'items',itemId),{setId:id},piece.name+' — комплект');
     }
