@@ -1,3 +1,4 @@
+import {nameLimit} from './names.js';
 // Public operator editor verbs for catalogs whose portable schemas are not in the SDK,
 // and for local quest bindings that cannot travel in a portable pack.
 // No gameplay mutation until commitDataPlan; only newly allocated definitions are edited.
@@ -76,6 +77,14 @@ function validateBatch(mmos,rows){
  for(const r of rows){
   if(!specs[r.catalog])fail('Неизвестный каталог '+r.catalog);
   requireVerbs(mmos,r.catalog,[r]);walk(r.patch);walk(r.extra);
+  const checkName=(name,cat)=>{if(typeof name!=='string'||!name.trim()||name.length>nameLimit(cat))fail('Недопустимая длина имени '+cat+': '+name);};
+  checkName(r.name,r.catalog);
+  const authoredName=r.catalog==='titles'?r.patch.text:r.patch.name;
+  if(authoredName!==r.name)fail('Имя в плане расходится с именем записи: '+r.name);
+  for(const p of r.extra.pieces||[])checkName(p.name,'items');
+  if(r.extra.gather)checkName(r.extra.gather.name,'gatherables');
+  for(const recipe of [...(r.extra.recipes||[]),...(r.extra.recipe?[r.extra.recipe]:[])])checkName(recipe.name,'recipes');
+
   if(r.catalog==='abilities'){
    const a=r.patch;
    if(a.selfOnly&&(a.target!=='ally'||a.range!==0))fail('Способность '+r.name+' на себя должна иметь цель ally и дальность 0.');

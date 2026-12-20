@@ -1,3 +1,4 @@
+import {normalizeRowNames} from './names.js';
 // Independent, deterministic, non-spatial content drafts. No API writes in this file.
 export const dataTabs=[
  ['mobs','Мобы'],['mounts','Транспорт'],['pets','Питомцы'],['quests','Задания'],
@@ -192,7 +193,8 @@ export function generateData(sim,mode,opt){
    name=makeName(position==='prefix'?noun+' '+stem.toLowerCase():'из '+stem.toLowerCase()+' дозора');
    patch={text:name,position};
   }else throw Error('Неизвестный генератор: '+mode);
-  out.push({key:mode+'-'+i,name,patch,extra});
+  const r=normalizeRowNames({key:mode+'-'+i,name,patch,extra},mode);
+  out.push({row:r,originalName:name});
  }
- return out.slice(Math.max(0,Number(opt.skip)||0)).filter(r=>!opt.skipExisting||!rawDefinitions(sim,mode).some(d=>nameOf(d)===r.name));
+ return out.slice(Math.max(0,Number(opt.skip)||0)).filter(({row,originalName})=>!opt.skipExisting||!rawDefinitions(sim,mode).some(d=>[row.name,originalName].includes(nameOf(d)))).map(x=>x.row);
 }

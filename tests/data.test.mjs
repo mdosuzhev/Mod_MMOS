@@ -1,18 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.6.4/data.js';
-import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../Mod Content Generator V0.6.4/authoring.js';
-import {recipeRatio} from '../Mod Content Generator V0.6.4/balance.js';
-import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.6.4/batch.js';
+import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.6.5/data.js';
+import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../Mod Content Generator V0.6.5/authoring.js';
+import {recipeRatio} from '../Mod Content Generator V0.6.5/balance.js';
+import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.6.5/batch.js';
+import {fitName} from '../Mod Content Generator V0.6.5/names.js';
 function fixture(){
  const sim={unlocks:{},classes:{defs:[{id:1,name:'Танк',armorType:'heavy',availableRoles:['tank'],armamentTypes:['sword']}],weaponTypes:[{key:'sword',mainHand:true,defaultHands:1,offHand:'dualWield',defaultStyle:'melee'}]},abilities:{defs:[{id:2,name:'Коготь',wielder:'mob'},{id:3,name:'Удар',wielder:'player'}]},items:{defs:[{id:4,name:'Руда',kind:'material'},{id:5,name:'Зелье',kind:'consumable'}]},mobDefs:{defs:[{id:6,name:'Волк'}]},mounts:{defs:[{id:7,name:'Лошадь',tier:1,speed:1.3}]},petDefs:{defs:[]},quests:{defs:[]},reputations:{defs:[{id:8,name:'Гильдия'}]},achievements:{defs:[]},titles:{defs:[{id:9,text:'Славный'}]},professions:{defs:[{id:10,name:'Алхимия',recipes:[{id:11,name:'Зелье',requiredLevel:1,outputItemId:5}],gatherables:[]}]},gearSets:{defs:[]},symbols:{defs:[]},races:{defs:[]},settlements:[{id:12,kind:'city',name:'Столица',features:['questGiver']},{id:13,kind:'town',name:'Деревня',features:[]}],npcs:[],mobSpawners:[{id:14,mobDefId:6,x:10,y:15,minLevel:1,maxLevel:5,maxMobs:3}]};
  const game={};let counter=100;let writes=0;
  const get=(cat,id)=>definitions(sim,cat).find(x=>x.id===id);
  const catalogMap={items:'items',mobs:'mobDefs',mounts:'mounts',pets:'petDefs',quests:'quests',reputations:'reputations',achievements:'achievements',titles:'titles',professions:'professions',gearSets:'gearSets',symbols:'symbols',classes:'classes',abilities:'abilities',races:'races'};
  const apiMap={items:'Item',mobs:'MobDef',mounts:'Mount',pets:'PetDef',quests:'Quest',reputations:'Reputation',achievements:'Achievement',titles:'Title',professions:'Profession',gearSets:'GearSet',symbols:'Symbol',classes:'Class',abilities:'Ability',races:'Race'};
+ function capPatch(cat,p){
+  if(!p||typeof p!=='object')return p;
+  return {...p,...(typeof p.name==='string'?{name:p.name.trim().slice(0,40)}:{}),...(cat==='titles'&&typeof p.text==='string'?{text:p.text.trim().slice(0,32)}:{})};
+ }
  for(const [cat,suffix] of Object.entries(apiMap)){
-  game['create'+suffix]=(p)=>{writes++;const id=counter++;sim[catalogMap[cat]].defs.push({id,...(cat==='professions'?{recipes:[],gatherables:[]}:cat==='quests'?{givers:[]}:{}),...(p&&typeof p==='object'?structuredClone(p):{})});return id;};
-  game['update'+suffix]=(id,p)=>{writes++;Object.assign(get(cat,id),structuredClone(p));};
+  game['create'+suffix]=(p)=>{writes++;const id=counter++;sim[catalogMap[cat]].defs.push({id,...(cat==='professions'?{recipes:[],gatherables:[]}:cat==='quests'?{givers:[]}:{}),...(p&&typeof p==='object'?structuredClone(capPatch(cat,p)): {})});return id;};
+  game['update'+suffix]=(id,p)=>{writes++;Object.assign(get(cat,id),structuredClone(capPatch(cat,p)));};
   game['delete'+suffix]=(id)=>{writes++;sim[catalogMap[cat]].defs=sim[catalogMap[cat]].defs.filter(d=>d.id!==id);};
  }
  // Model the engine's observed symbol clamp on both native creation and updates.
@@ -26,15 +31,15 @@ function fixture(){
  game.updateAbility=(id,p)=>updateAbility(id,{...p,range:p.selfOnly?0:p.range,chainTargets:Math.max(2,p.chainTargets??2),chainRange:Math.max(1,p.chainRange??1),terrainDuration:Math.max(1,p.terrainDuration??1),terrainAnchor:p.terrainAnchor??'target'});
  sim.classes.subclasses=[];
  game.createSubclass=parent=>{writes++;const id=counter++;sim.classes.subclasses.push({id,classId:parent,released:false});return id;};
- game.updateSubclass=(id,p)=>{writes++;Object.assign(sim.classes.subclasses.find(d=>d.id===id),structuredClone(p));};
+ game.updateSubclass=(id,p)=>{writes++;Object.assign(sim.classes.subclasses.find(d=>d.id===id),structuredClone(capPatch('subclasses',p)));};
  game.deleteSubclass=id=>{writes++;sim.classes.subclasses=sim.classes.subclasses.filter(d=>d.id!==id);};
  game.setQuestGiver=(id,g,on)=>{writes++;get('quests',id).givers=on?[structuredClone(g)]:[];};
  game.patchCriteria=(id,p)=>game.updateAchievement(id,p);
  game.patchOptions=(id,p)=>game.updateAchievement(id,p);
  game.patchReward=(id,reward)=>game.updateAchievement(id,{reward});
- game.createRecipe=(id,p)=>{writes++;const r={id:counter++,...structuredClone(p)};get('professions',id).recipes.push(r);return r.id;};
+ game.createRecipe=(id,p)=>{writes++;const r={id:counter++,...structuredClone(capPatch('recipes',p))};get('professions',id).recipes.push(r);return r.id;};
  game.createGatherable=(id)=>{const itemId=game.createItem({kind:'gatherable',name:'Default'});const g={id:counter++,itemId};get('professions',id).gatherables.push(g);return g.id;};
- game.updateGatherable=(id,p)=>{writes++;const g=sim.professions.defs.flatMap(d=>d.gatherables||[]).find(x=>x.id===id);const {vendorPrice,...fields}=p;Object.assign(g,structuredClone(fields));if(vendorPrice!==undefined)Object.assign(get('items',g.itemId),{vendorPrice,vendorPriceAuto:false});};
+ game.updateGatherable=(id,p)=>{writes++;const g=sim.professions.defs.flatMap(d=>d.gatherables||[]).find(x=>x.id===id);const {vendorPrice,...fields}=p;Object.assign(g,structuredClone(capPatch('gatherables',fields)));if(vendorPrice!==undefined)Object.assign(get('items',g.itemId),{vendorPrice,vendorPriceAuto:false});};
  game.assignItemToSet=(id,setId)=>{writes++;get('items',id).setId=setId;return 'ok';};
  return {sim,mmos:{state:{sim},game},writes:()=>writes};
 }
@@ -302,4 +307,44 @@ test('subclass attachment may not silently corrupt earlier class ability ownersh
  mmos.game.updateSubclass=(id,p)=>{update(id,p);sim.abilities.defs.find(a=>a.classIds?.length).classIds=[];};
  assert.throws(()=>commitDataPlan(mmos,prepareBatchPlan(mmos,build(),build)),/итоговая проверка.*classIds/);
  assert.deepEqual(sim,old);
+});
+
+test('reported executioner symbol previously truncated: all 11 records fit name clamp and land correctly',()=>{
+ const {sim,mmos}=fixture();sim.classes.defs=[];sim.abilities.defs=[];
+ const opt={mode:'classes',count:1,seed:parseInt('gsn5v0',36),subclasses:2,dualMode:'auto',autoAbilities:true},build=()=>nativeRows(sim,'classes',opt),rows=build();
+ assert.equal(rows.length,11);
+ assert.ok(rows.every(r=>r.name.length<=40));
+ const symbol=rows.find(r=>r.catalog==='symbols'&&r.name.startsWith('Знак: Палач'));
+ assert.ok(symbol);assert.equal(symbol.name,symbol.patch.name);
+ assert.notEqual(symbol.name,'Знак: Палач (Берсерк Бури · gsn5v0-2-v6a');
+ const result=commitDataPlan(mmos,prepareBatchPlan(mmos,rows,build));
+ assert.equal(result.symbols.length,3);assert.equal(result.subclasses.length,2);assert.equal(result.abilities.length,5);
+ assert.equal(sim.symbols.defs.find(s=>s.id===result.symbols[1]).name,symbol.name);
+});
+test('name shortening preserves distinction beyond the game cap and stays deterministic',()=>{
+ const prefix='Знак: Очень длинное одинаковое начало имени · ';
+ const a=fitName(prefix+'seed-123-1','symbols'),b=fitName(prefix+'seed-123-2','symbols');
+ assert.notEqual(a,b);assert.ok(a.length<=40&&b.length<=40);assert.equal(fitName(a,'symbols'),a);
+ assert.ok(fitName('Очень длинный титул с уникальным названием · 123','titles').length<=32);
+ const emoji=fitName('😀'.repeat(50)+' unique','symbols');assert.ok(emoji.length<=40&&!/[\uD800-\uDBFF]$/.test(emoji));
+});
+test('maximum class generation: names fit and are unique per catalog, prefix stable when count grows',()=>{
+ const {sim}=fixture();sim.classes.defs=[];sim.abilities.defs=[];
+ sim.classes.weaponTypes.push({key:'staff',mainHand:true,defaultHands:2,defaultStyle:'magic',offHand:'no'},{key:'bow',mainHand:true,defaultHands:2,defaultStyle:'ranged',offHand:'no'});
+ const opt={mode:'classes',count:50,seed:4294967295,subclasses:4,dualMode:'auto',autoAbilities:true};
+ const rows=nativeRows(sim,'classes',opt),small=nativeRows(sim,'classes',{...opt,count:5});
+ assert.deepEqual(rows.slice(0,small.length),small);
+ assert.ok(rows.every(r=>r.name.length<=40));
+ for(const cat of ['classes','subclasses','symbols','abilities']){const names=rows.filter(r=>r.catalog===cat).map(r=>r.name);assert.equal(new Set(names).size,names.length);}
+});
+test('long class name in a level bundle: nested gear, gathering and recipes pass length caps and links',()=>{
+ const {sim,mmos}=fixture();sim.classes.defs[0].name='Страж древнейшего рубежа северных земель и дальних долин · 123456z';
+ const opt={level:1,levelMax:5,seed:4294967295},build=()=>levelRows(sim,opt),rows=build();
+ for(const r of rows){
+  assert.ok(r.name.length<=(r.catalog==='titles'?32:40));
+  for(const p of r.extra.pieces||[])assert.ok(p.name.length<=40);
+  if(r.extra.gather)assert.ok(r.extra.gather.name.length<=40);
+  for(const recipe of r.extra.recipes||[])assert.ok(recipe.name.length<=40);
+ }
+ const result=commitDataPlan(mmos,prepareBatchPlan(mmos,rows,build));assert.equal(result.gearSets.length,2);assert.ok(result.items.length>5);
 });

@@ -1,10 +1,11 @@
+import {fitName,normalizeRowNames} from './names.js';
 import {definitions,rawDefinitions,gearDraft,activeWeapons,giverList,symbolPrims24} from './data.js';
 import {generateClasses,generateStandaloneAbilities,generateSubclassDrafts,generateRaces} from './generator.js';
 export const ref=(key,prefix='')=>({$ref:key,...(prefix?{prefix}:{})});
 const hash=x=>{let h=2166136261;for(const c of String(x))h=Math.imul(h^c.charCodeAt(0),16777619)>>>0;return h;};
-const row=(catalog,key,name,patch,extra={})=>({catalog,key,name,patch,extra});
+const row=(catalog,key,name,patch,extra={})=>normalizeRowNames({catalog,key,name,patch,extra});
 const get=(sim,cat,id)=>definitions(sim,cat).find(d=>d.id===id);
-const existing=(sim,cat,name)=>rawDefinitions(sim,cat).some(d=>(d.name??d.text)===name);
+const existing=(sim,cat,name)=>rawDefinitions(sim,cat).some(d=>[name,fitName(name,cat)].includes(d.name??d.text));
 function symbol(name,seed){
  const angle=hash(name+seed)%360*Math.PI/180,n=3+hash(seed+name)%5;
  const pts=Array.from({length:n*2},(_,i)=>{const a=angle+i*Math.PI/n,r=i%2?20:38;return [Math.round(50+r*Math.cos(a)),Math.round(50+r*Math.sin(a))];}).flat();
