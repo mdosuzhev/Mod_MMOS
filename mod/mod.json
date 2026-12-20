@@ -2,9 +2,9 @@
   "format": 1,
   "id": "mdosuzhev.content-generator",
   "name": "MMOS Content Generator",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "apiVersion": 1,
   "author": "mdosuzhev",
-  "description": "Seeded classes, subclasses and abilities with explicit validated Content Pack import.",
+  "description": "Independent seeded class, subclass, ability and race generators with validated Content Pack import.",
   "entry": "main.js"
 }
