@@ -1,19 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../mod/data.js';
-import {prepareDataPlan,commitDataPlan} from '../mod/authoring.js';
+import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../mod/authoring.js';
 import {recipeRatio} from '../mod/balance.js';
+import {nativeRows,levelRows,previousCount} from '../mod/batch.js';
 function fixture(){
- const sim={unlocks:{},classes:{defs:[{id:1,name:'Танк',armorType:'heavy',availableRoles:['tank'],armamentTypes:['sword']}],weaponTypes:[{key:'sword',mainHand:true,defaultHands:1,offHand:'dualWield'}]},abilities:{defs:[{id:2,name:'Коготь',wielder:'mob'},{id:3,name:'Удар',wielder:'player'}]},items:{defs:[{id:4,name:'Руда',kind:'material'},{id:5,name:'Зелье',kind:'consumable'}]},mobDefs:{defs:[{id:6,name:'Волк'}]},mounts:{defs:[{id:7,name:'Лошадь',tier:1,speed:1.3}]},petDefs:{defs:[]},quests:{defs:[]},reputations:{defs:[{id:8,name:'Гильдия'}]},achievements:{defs:[]},titles:{defs:[{id:9,text:'Славный'}]},professions:{defs:[{id:10,name:'Алхимия',recipes:[{id:11,name:'Зелье',requiredLevel:1,outputItemId:5}],gatherables:[]}]},gearSets:{defs:[]},symbols:{defs:[]},settlements:[{id:12,kind:'city',name:'Столица',features:['questGiver']},{id:13,kind:'town',name:'Деревня',features:[]}],npcs:[],mobSpawners:[{id:14,mobDefId:6,x:10,y:15,minLevel:1,maxLevel:5,maxMobs:3}]};
+ const sim={unlocks:{},classes:{defs:[{id:1,name:'Танк',armorType:'heavy',availableRoles:['tank'],armamentTypes:['sword']}],weaponTypes:[{key:'sword',mainHand:true,defaultHands:1,offHand:'dualWield',defaultStyle:'melee'}]},abilities:{defs:[{id:2,name:'Коготь',wielder:'mob'},{id:3,name:'Удар',wielder:'player'}]},items:{defs:[{id:4,name:'Руда',kind:'material'},{id:5,name:'Зелье',kind:'consumable'}]},mobDefs:{defs:[{id:6,name:'Волк'}]},mounts:{defs:[{id:7,name:'Лошадь',tier:1,speed:1.3}]},petDefs:{defs:[]},quests:{defs:[]},reputations:{defs:[{id:8,name:'Гильдия'}]},achievements:{defs:[]},titles:{defs:[{id:9,text:'Славный'}]},professions:{defs:[{id:10,name:'Алхимия',recipes:[{id:11,name:'Зелье',requiredLevel:1,outputItemId:5}],gatherables:[]}]},gearSets:{defs:[]},symbols:{defs:[]},races:{defs:[]},settlements:[{id:12,kind:'city',name:'Столица',features:['questGiver']},{id:13,kind:'town',name:'Деревня',features:[]}],npcs:[],mobSpawners:[{id:14,mobDefId:6,x:10,y:15,minLevel:1,maxLevel:5,maxMobs:3}]};
  const game={};let counter=100;let writes=0;
  const get=(cat,id)=>definitions(sim,cat).find(x=>x.id===id);
- const catalogMap={items:'items',mobs:'mobDefs',mounts:'mounts',pets:'petDefs',quests:'quests',reputations:'reputations',achievements:'achievements',titles:'titles',professions:'professions',gearSets:'gearSets',symbols:'symbols'};
- const apiMap={items:'Item',mobs:'MobDef',mounts:'Mount',pets:'PetDef',quests:'Quest',reputations:'Reputation',achievements:'Achievement',titles:'Title',professions:'Profession',gearSets:'GearSet',symbols:'Symbol'};
+ const catalogMap={items:'items',mobs:'mobDefs',mounts:'mounts',pets:'petDefs',quests:'quests',reputations:'reputations',achievements:'achievements',titles:'titles',professions:'professions',gearSets:'gearSets',symbols:'symbols',classes:'classes',abilities:'abilities',races:'races'};
+ const apiMap={items:'Item',mobs:'MobDef',mounts:'Mount',pets:'PetDef',quests:'Quest',reputations:'Reputation',achievements:'Achievement',titles:'Title',professions:'Profession',gearSets:'GearSet',symbols:'Symbol',classes:'Class',abilities:'Ability',races:'Race'};
  for(const [cat,suffix] of Object.entries(apiMap)){
   game['create'+suffix]=(p)=>{writes++;const id=counter++;sim[catalogMap[cat]].defs.push({id,...(cat==='professions'?{recipes:[],gatherables:[]}:cat==='quests'?{givers:[]}:{}),...(p&&typeof p==='object'?structuredClone(p):{})});return id;};
   game['update'+suffix]=(id,p)=>{writes++;Object.assign(get(cat,id),structuredClone(p));};
   game['delete'+suffix]=(id)=>{writes++;sim[catalogMap[cat]].defs=sim[catalogMap[cat]].defs.filter(d=>d.id!==id);};
  }
+ sim.classes.subclasses=[];
+ game.createSubclass=parent=>{writes++;const id=counter++;sim.classes.subclasses.push({id,classId:parent,released:false});return id;};
+ game.updateSubclass=(id,p)=>{writes++;Object.assign(sim.classes.subclasses.find(d=>d.id===id),structuredClone(p));};
+ game.deleteSubclass=id=>{writes++;sim.classes.subclasses=sim.classes.subclasses.filter(d=>d.id!==id);};
  game.setQuestGiver=(id,g,on)=>{writes++;get('quests',id).givers=on?[structuredClone(g)]:[];};
  game.patchCriteria=(id,p)=>game.updateAchievement(id,p);
  game.patchOptions=(id,p)=>game.updateAchievement(id,p);
@@ -102,7 +107,7 @@ test('subclass-specific gear and mount/pet loot reference existing definitions',
 test('gear level range and chosen rarity, game scaling limited to new IDs',()=>{
  const {sim,mmos}=fixture(),opt={count:3,seed:1,kind:'gear',a:'1',level:5,levelMax:15,quality:'3'};
  const rows=generateData(sim,'items',opt);
- assert.deepEqual(rows.map(r=>r.patch.minLevel),[5,10,15]);assert.ok(rows.every(r=>r.patch.quality===3));
+ assert.deepEqual(rows.map(r=>r.patch.minLevel),[5,15,6]);assert.ok(rows.every(r=>r.patch.quality===3));
  const fitted=[];mmos.game.fitItemsToTarget=ids=>{fitted.push(...ids);for(const id of ids)mmos.game.updateItem(id,{effects:[{stat:'damage',amount:10}]});return ids.length;};
  mmos.game.gearStrength=()=>({kind:'ok',score:10,target:10,verdict:'balanced'});
  const r=commitDataPlan(mmos,prepareDataPlan(mmos,'items',rows,opt));
@@ -127,6 +132,61 @@ test('profession output and input requirements, price ratio and market recalcula
 test('gatherables scale by selected level range',()=>{
  const {sim}=fixture();
  const r=generateData(sim,'professions',{kind:'gather',level:5,levelMax:25,count:3,seed:1});
- assert.deepEqual(r.map(x=>x.extra.gather.requiredLevel),[5,15,25]);
+ assert.deepEqual(r.map(x=>x.extra.gather.requiredLevel),[5,25,6]);
  assert.ok(r[0].extra.gather.vendorPrice<r[2].extra.gather.vendorPrice);
+});
+
+test('disabled managed packs and unavailable entries never appear as candidates',()=>{
+ const {sim}=fixture();sim.contentPacks={installations:[{enabled:false,entries:{mobs:{wolf:6},items:{ore:4}}}]};
+ sim.mobDefs.defs.push({id:80,name:'Доступный моб'},{id:81,name:'Недоступный',unavailable:true});
+ const o=dataControls(sim,'achievements',{kind:'mobKills'}).find(c=>c.key==='a').options;
+ assert.ok(!o.some(([k])=>k==='6'||k==='81'));assert.ok(o.some(([k])=>k==='80'));
+ assert.throws(()=>generateData(sim,'achievements',{count:1,kind:'mobKills',a:'6',seed:1}),/исчезла/);
+ assert.throws(()=>generateData(sim,'quests',{count:1,kind:'kill',a:'city:12',b:'0',seed:1,level:2}),/лагерь/);
+});
+test('extending same seed is count-independent and creates only missing suffix',()=>{
+ const {sim,mmos}=fixture(),opt={version:6,mode:'items',seed:14,count:5,kind:'material',level:1,levelMax:10,quality:'auto',style:'magic'};
+ const first=generateData(sim,'items',opt),large=generateData(sim,'items',{...opt,count:20});
+ assert.deepEqual(large.slice(0,5),first);
+ commitDataPlan(mmos,prepareDataPlan(mmos,'items',first,opt));
+ const next={...opt,count:20,skip:previousCount([JSON.stringify({...opt,version:5})],{...opt,count:20}),skipExisting:true};
+ assert.equal(next.skip,5);
+ const remainder=generateData(sim,'items',next);assert.equal(remainder.length,15);
+ assert.equal(commitDataPlan(mmos,prepareDataPlan(mmos,'items',remainder,next)).items.length,15);
+});
+test('fresh install with no sample classes or abilities: new symbols for classes and subclasses',()=>{
+ const {sim,mmos,writes}=fixture();sim.classes.defs=[];sim.abilities.defs=[];
+ sim.classes.weaponTypes.push({key:'staff',mainHand:true,defaultHands:2,defaultStyle:'magic',offHand:'no'},{key:'bow',mainHand:true,defaultHands:2,defaultStyle:'ranged',offHand:'no'});
+ const opt={mode:'classes',count:20,seed:9,subclasses:2,dualMode:'auto',autoAbilities:true};
+ const build=()=>nativeRows(sim,'classes',opt),rows=build();
+ assert.equal(rows.filter(r=>r.catalog==='classes').length,20);assert.equal(rows.filter(r=>r.catalog==='subclasses').length,40);
+ const plan=prepareBatchPlan(mmos,rows,build);assert.equal(writes(),0);
+ const result=commitDataPlan(mmos,plan);assert.equal(result.classes.length,20);assert.equal(result.subclasses.length,40);assert.equal(result.symbols.length,60);
+ assert.ok(sim.classes.subclasses.every(s=>s.symbol.startsWith('sym-')&&s.abilityIds.length===1));
+ assert.equal(new Set(sim.classes.subclasses.map(s=>s.symbol)).size,40);
+});
+test('random mob style and original skills in empty ability catalog',()=>{
+ const {sim,mmos}=fixture();sim.abilities.defs=[];const opt={count:9,seed:66,style:'random',a:'random',level:4};
+ const rows=generateData(sim,'mobs',opt);assert.ok(new Set(rows.map(r=>r.patch.attackStyle)).size>1);
+ const result=commitDataPlan(mmos,prepareDataPlan(mmos,'mobs',rows,opt));assert.equal(result.abilities.length,9);assert.equal(result.mobs.length,9);
+ assert.ok(sim.mobDefs.defs.filter(m=>result.mobs.includes(m.id)).every(m=>result.abilities.includes(m.abilityIds[0])));
+});
+test('level 1–5 bundle covers each class, includes offhand where supported and linked loot, quests and crafts',()=>{
+ const {sim,mmos,writes}=fixture();sim.settlements=[];sim.npcs=[];sim.classes.defs[0].dualWield=true;
+ sim.classes.weaponTypes.push({key:'bow',defaultStyle:'ranged',mainHand:true,defaultHands:2,offHand:'no'});
+ sim.classes.defs.push({id:50,name:'Лучник',armorType:'light',attackStyle:'ranged',armamentTypes:['bow'],availableRoles:['damage'],dualWield:false},{id:51,name:'Отключённый',armorType:'cloth',armamentTypes:['bow']});
+ sim.contentPacks={installations:[{enabled:false,entries:{classes:{retired:51}}}]};
+ const opt={level:1,levelMax:5,quality:'auto',seed:123},build=()=>levelRows(sim,opt),rows=build();
+ const sets=rows.filter(r=>r.catalog==='gearSets');assert.equal(sets.length,4);
+ assert.deepEqual([...new Set(sets.flatMap(s=>s.extra.pieces.map(p=>p.minLevel)))],[2,4]);
+ assert.ok(sets.filter(s=>s.extra.pieces[0].classIds[0]===1).every(s=>s.extra.pieces.length===4));
+ assert.ok(sets.filter(s=>s.extra.pieces[0].classIds[0]===50).every(s=>s.extra.pieces.length===3&&s.extra.pieces.find(p=>p.slot==='weapon').twoHanded));
+ const plan=prepareBatchPlan(mmos,rows,build);assert.equal(writes(),0);
+ const result=commitDataPlan(mmos,plan);assert.equal(result.gearSets.length,4);assert.equal(result.quests.length,2);
+ const mobs=sim.mobDefs.defs.filter(m=>result.mobs.includes(m.id)),items=sim.items.defs.filter(d=>result.items.includes(d.id)&&d.kind==='gear');
+ assert.ok(items.every(item=>mobs.some(m=>m.dropTable.some(d=>d.itemId===item.id))));
+ assert.ok(sim.quests.defs.every(q=>q.givers.length===0&&q.objective.sourceId>=100));
+ const craft=sim.professions.defs.find(p=>result.professions.includes(p.id)&&p.recipes.length);assert.equal(craft.recipes.length,6);
+ assert.ok(craft.recipes.every(r=>result.items.includes(r.outputItemId)&&result.items.includes(r.inputs[0].itemId)));
+ assert.throws(()=>prepareBatchPlan(mmos,build(),build),/существует/);
 });
