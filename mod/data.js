@@ -2,11 +2,11 @@
 export const dataTabs=[
  ['mobs','Мобы'],['mounts','Транспорт'],['pets','Питомцы'],['quests','Задания'],
  ['reputations','Репутации'],['achievements','Достижения'],['titles','Титулы'],
- ['items','Предметы'],['gearSets','Комплекты'],['professions','Профессии']
+ ['items','Предметы'],['gearSets','Комплекты'],['professions','Профессии'],['symbols','Символы']
 ];
 const list=x=>Array.isArray(x)?x:[];
-const registryKeys={items:'items',mobs:'mobDefs',mounts:'mounts',pets:'petDefs',quests:'quests',reputations:'reputations',achievements:'achievements',titles:'titles',professions:'professions',gearSets:'gearSets',classes:'classes',abilities:'abilities'};
-export function definitions(sim,catalog){return catalog==='subclasses'?list(sim.classes?.subclasses):list(sim[registryKeys[catalog]]?.defs);}
+const registryKeys={items:'items',mobs:'mobDefs',mounts:'mounts',pets:'petDefs',quests:'quests',reputations:'reputations',achievements:'achievements',titles:'titles',professions:'professions',gearSets:'gearSets',symbols:'symbols',classes:'classes',abilities:'abilities'};
+export function definitions(sim,catalog){return catalog==='subclasses'?list(sim.classes?.subclasses):list(sim[registryKeys[catalog]]?.defs??sim[registryKeys[catalog]]);}
 const nameOf=d=>d.name??d.text??('#'+d.id);
 const bound=(n,min,max,base)=>Number.isFinite(Number(n))?Math.max(min,Math.min(max,Math.trunc(Number(n)))):base;
 const pick=(arr,id)=>arr.find(d=>String(d.id)===String(id));
@@ -35,6 +35,7 @@ export function dataControls(sim,mode,opt){
  case 'mounts':return [];
  case 'items':return [c('kind','Тип',[['mixed','Разные'],['gear','Экипировка'],['material','Материал'],['consumable','Расходник'],['questItem','Предмет задания']]),...(opt.kind==='gear'||opt.kind==='mixed'?[c('a','Ограничение по классу',optional(classes,'Любой совместимый класс')),c('b','Способность экипировки',optional(options(sim,'abilities',x=>x.wielder==='player'))),c('c','Ограничение по подклассу',optional(options(sim,'subclasses',x=>String(x.classId)===opt.a),'Любой подкласс'))]:[])];
  case 'gearSets':return [c('a','Класс комплекта',required(classes))];
+ case 'symbols':return [c('kind','Форма',[['mixed','Разные'],['shield','Щит'],['star','Звезда'],['rune','Руна']])];
  case 'professions':return [c('kind','Направление',[['gather','Собирательство'],['craft','Ремесло']]),...(opt.kind==='craft'?[c('a','Материал',required(options(sim,'items',i=>usableItem(i)&&['material','gatherable'].includes(i.kind)))),c('b','Результат рецепта',required(items))]:[])];
  case 'quests':{
    const kind=opt.kind||'auto';
@@ -47,19 +48,19 @@ export function dataControls(sim,mode,opt){
  default:return [];
  }
 }
-export function defaultKind(mode){return {items:'mixed',professions:'gather',quests:'auto',achievements:'mobKills',titles:'mixed'}[mode]||'default';}
+export function defaultKind(mode){return {items:'mixed',professions:'gather',quests:'auto',achievements:'mobKills',titles:'mixed',symbols:'mixed'}[mode]||'default';}
 const unlockBy={items:'items',gearSets:'gear',pets:'pets',mounts:'stables',professions:'professions',quests:'quests',reputations:'reputations',achievements:'achievements',titles:'titles'};
 function requireUnlock(sim,flag){if(flag&&sim.unlocks?.[flag]===false)throw Error('В текущем мире не открыта возможность: '+flag+'. Откройте её штатным способом.');}
 const stems=['Северный','Сумеречный','Пепельный','Рунный','Дозорный','Лунный','Медный','Янтарный','Тихий','Грозовой','Дальний','Ветреный'];
 const nouns={mobs:['разведчик','страж','скиталец','ловчий','налётчик'],mounts:['скакун','путник','верховой зверь','рысак'],pets:['спутник','хранитель','союзник','дозорный'],reputations:['Круг','Орден','Союз','Братство'],professions:['Промысел','Искусство','Школа','Ремесло'],titles:['Хранитель','Странник','Следопыт','Защитник','Искатель'],gearSets:['Рубеж','Дозор','Заря','Предел']};
-function gearDraft(sim,roleClass,ability,level,i,rnd,slotWanted){
+function gearDraft(sim,roleClass,ability,level,i,rnd,slotWanted,rarity){
  const armor=roleClass?.armorType||['cloth','light','medium','heavy'][Math.floor(rnd()*4)];
  const role=roleClass?.availableRoles?.[0]||'damage';
  const allWeapons=list(sim.classes?.weaponTypes).filter(w=>w.mainHand&&!w.guard&&(!roleClass||list(roleClass.armamentTypes).includes(w.key)));
  let slot=slotWanted||['head','armor','weapon'][i%3];
  if(slot==='weapon'&&!allWeapons.length){if(slotWanted)throw Error('Нет оружия для выбранного класса.');slot='armor';}
  const weapon=slot==='weapon'?allWeapons[Math.floor(rnd()*allWeapons.length)]:null;
- const quality=level>=20?2:level>=8?1:0;
+ const quality=rarity==null||rarity==='auto'?(level>=20?2:level>=8?1:0):bound(rarity,0,4,0);
  const budget=Math.max(1,Math.round((level+4)*(1+quality*.25)));
  const stat=role==='tank'?'maxHealth':role==='healer'?'healPower':'damage';
  const effects=slot==='weapon'?[{stat:'damage',amount:Math.max(1,Math.round(budget/2))}]:[{stat,amount:stat==='maxHealth'?budget:Math.max(1,Math.round(budget/3))},{stat:'armor',amount:Math.max(1,Math.round(budget/4))}].filter((r,j,a)=>a.findIndex(x=>x.stat===r.stat)===j);
@@ -67,16 +68,17 @@ function gearDraft(sim,roleClass,ability,level,i,rnd,slotWanted){
 }
 export function generateData(sim,mode,opt){
  requireUnlock(sim,unlockBy[mode]);
- const count=bound(opt.count,1,mode==='gearSets'?6:20,4),level=bound(opt.level,1,60,1);
+ const count=bound(opt.count,1,mode==='gearSets'?6:20,4),baseLevel=bound(opt.level,1,60,1),levelMax=['items','gearSets','professions'].includes(mode)?Math.max(baseLevel,bound(opt.levelMax,1,60,baseLevel)):baseLevel;
  let s=Number(opt.seed)>>>0;
  const rnd=()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};
  const kind=opt.kind||defaultKind(mode),style=['melee','ranged','magic'].includes(opt.style)?opt.style:'melee';
- const signature=[(Number(opt.seed)>>>0).toString(36),count,level,kind,opt.a,opt.b,opt.c,opt.d,opt.e,opt.f,style].join('|');
+ const signature=[(Number(opt.seed)>>>0).toString(36),count,baseLevel,levelMax,opt.quality,kind,opt.a,opt.b,opt.c,opt.d,opt.e,opt.f,style].join('|');
  let hash=2166136261;for(const c of signature)hash=Math.imul(hash^c.charCodeAt(0),16777619)>>>0;
  const suffix=hash.toString(36);
  const out=[];
  const a=opt.a,b=opt.b,c=opt.c;
  for(let i=0;i<count;i++){
+  const level=count===1?baseLevel:Math.round(baseLevel+(levelMax-baseLevel)*i/(count-1));
   const stem=stems[Math.floor(rnd()*stems.length)],serial=suffix+'-'+(i+1),makeName=n=>n+' · '+serial;
   const noun=nouns[mode]?.[i%nouns[mode].length]||'';
   let name=makeName(stem+' '+noun),patch={},extra={};
@@ -101,17 +103,17 @@ export function generateData(sim,mode,opt){
    if(chosen==='gear'){requireUnlock(sim,'gear');if(ability&&ability.wielder!=='player')throw Error('Оружию нужна способность игрока.');
     if(sub&&(!cls||sub.classId!==cls.id))throw Error('Подкласс должен принадлежать выбранному классу.');
     const effective=sub?{...cls,armorType:sub.armorType||cls.armorType,armamentTypes:sub.armamentTypes||cls.armamentTypes,availableRoles:sub.role?[sub.role]:cls.availableRoles}:cls;
-    patch=gearDraft(sim,effective,ability,level,i,rnd);if(sub)patch.subclassIds=[sub.id];name=makeName(stem+' '+({head:'шлем',armor:'доспех',weapon:'оружие'}[patch.slot]));
+    patch=gearDraft(sim,effective,ability,level,i,rnd,undefined,opt.quality);if(sub)patch.subclassIds=[sub.id];name=makeName(stem+' '+({head:'шлем',armor:'доспех',weapon:'оружие'}[patch.slot]));
     extra={class:cls?.name,subclass:sub?.name,ability:ability?.name};
-   }else if(chosen==='material'){name=makeName(stem+' материал');patch={kind:chosen,stackSize:20,healAmount:0,quality:0,vendorPriceAuto:true,vendorSellable:true};}
+   }else if(chosen==='material'){name=makeName(stem+' материал');patch={kind:chosen,stackSize:20,healAmount:0,quality:0,vendorPriceAuto:false,vendorPrice:Math.max(1,Math.round(level*1.5)),vendorSellable:true};}
    else if(chosen==='consumable'){name=makeName(stem+' эликсир');patch={kind:chosen,stackSize:10,healAmount:10+level*3,quality:0,vendorPriceAuto:true,vendorSellable:true};}
    else if(chosen==='questItem'){name=makeName(stem+' знак');patch={kind:chosen,stackSize:20,healAmount:0,quality:0,vendorSellable:false};}
    else throw Error('Тип предмета неизвестен.');
-   patch.name=name;
+   patch.name=name;extra.designLevel=level;
   }else if(mode==='gearSets'){
    const cls=selected(sim,'classes',a,true);
-   const basic=gearDraft(sim,cls,null,level,0,rnd,'weapon');
-   const pieces=['head','armor','weapon'].map((slot,j)=>({... (slot==='weapon'?basic:gearDraft(sim,cls,null,level,j,rnd,slot)),name:makeName(noun+' '+({head:'шлем',armor:'броня',weapon:'оружие'}[slot]))}));
+   const basic=gearDraft(sim,cls,null,level,0,rnd,'weapon',opt.quality);
+   const pieces=['head','armor','weapon'].map((slot,j)=>({... (slot==='weapon'?basic:gearDraft(sim,cls,null,level,j,rnd,slot,opt.quality)),name:makeName(noun+' '+({head:'шлем',armor:'броня',weapon:'оружие'}[slot]))}));
    patch={name,bonus2:{effects:[{stat:'maxHealth',amount:5+level}]},bonus3:{effects:[{stat:'damage',amount:Math.max(1,Math.floor(level/3)+1)}]}};
    extra={class:cls.name,pieces};
   }else if(mode==='professions'){
@@ -119,8 +121,8 @@ export function generateData(sim,mode,opt){
    if(kind==='craft'){
     const input=selected(sim,'items',a,true),output=selected(sim,'items',b,true);
     if(!['material','gatherable'].includes(input.kind)||!usableItem(input)||!usableItem(output)||input.id===output.id)throw Error('Нужны разные допустимые материал и результат.');
-    extra={recipe:{name:makeName('Изготовление: '+output.name),inputs:[{itemId:input.id,qty:2}],outputItemId:output.id,outputQty:1,requiredLevel:Math.min(level,60),craftSeconds:6,xpReward:8},input:input.name,output:output.name};
-   }else extra={gather:{name:makeName('Сбор: '+stem+' ресурс'),requiredLevel:1,gatherSeconds:4,respawnSeconds:20,xpReward:5,yield:1,vendorSellable:true}};
+    extra={recipe:{name:makeName('Изготовление: '+output.name),inputs:[{itemId:input.id,qty:2}],outputItemId:output.id,outputQty:1,requiredLevel:Math.max(level,Math.min(60,output.minLevel||1),...professionSources(sim).filter(s=>s.outputItemId===input.id&&s.activity==='gather').map(s=>s.level)),craftSeconds:4+Math.ceil(level/5),xpReward:5+Math.ceil(level/2)},input:input.name,output:output.name};
+   }else extra={gather:{name:makeName('Сбор: '+stem+' ресурс'),requiredLevel:level,gatherSeconds:3+Math.ceil(level/10),respawnSeconds:15+level,xpReward:3+Math.ceil(level/3),yield:1,vendorSellable:true,vendorPrice:Math.max(1,Math.round(level*1.5))}};
   }else if(mode==='quests'){
    const giver=needs(locationByToken(giverList(sim),a),'Выберите существующего выдающего задания (город с функцией заданий или NPC).');
    let objective,description,targetName,targetProof,questKind=kind,targetToken=b;
@@ -163,6 +165,12 @@ export function generateData(sim,mode,opt){
    name=makeName(labels[stat]+' '+stem.toLowerCase());
    patch={name,description:'Достигните '+n+' по критерию '+stat+(subject?' ('+subject.name+')':'')+'.',criteria:[{kind:'count',stat,count:n,...(subject?{subject:{kind:stat==='mobKills'?'mobDef':'quest',id:subject.id}}:{})}],mode:'all',points:10+i*5,holderCap:0,hidden:false,reward:{gold:0,items:[],titleId:title?.id||0,mountId:mount?.id||0}};
    extra={subject:subject?.name,title:title?.text,mount:mount?.name};
+  }else if(mode==='symbols'){
+   const shape=kind==='mixed'?['shield','star','rune'][i%3]:kind;
+   const color=['#6ea8fe','#d9a441','#b06ae3','#45b88a','#c75a62'][Math.floor(rnd()*5)];
+   const outlines={shield:[{k:'g',pts:[20,15,80,15,75,60,50,85,25,60],w:5,c:color},{k:'l',pts:[35,40,50,55,65,35],w:5}],star:[{k:'g',pts:Array.from({length:10},(_,j)=>{const a=-Math.PI/2+j*Math.PI/5,r=j%2?18:38;return [Math.round(50+r*Math.cos(a)),Math.round(50+r*Math.sin(a))];}).flat(),w:4,c:color},{k:'c',x:50,y:50,r:9,w:3}],rune:[{k:'g',pts:[50,12,84,50,50,88,16,50],w:4,c:color},{k:'l',pts:[50,26,50,74,32,55,68,35],w:4}]};
+   if(!outlines[shape])throw Error('Неизвестный вид символа.');
+   name=makeName(stem+' '+({shield:'герб',star:'звезда',rune:'знак'}[shape]));patch={name,prims:outlines[shape]};
   }else if(mode==='titles'){
    const position=kind==='mixed'?(i%2?'suffix':'prefix'):kind;
    name=makeName(position==='prefix'?noun+' '+stem.toLowerCase():'из '+stem.toLowerCase()+' дозора');
