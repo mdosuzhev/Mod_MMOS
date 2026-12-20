@@ -171,9 +171,14 @@ function commitRows(mmos,rows){
      if(gatherId==null)fail('Игра не создала ресурс профессии.');
      mmos.game.updateGatherable(gatherId,e.gather);
      const gather=byId(mmos,mode,id)?.gatherables?.find(g=>g.id===gatherId);
-     verify(gather,e.gather,row.name+' — ресурс');
-     if(e.gatherKey)ids.set(e.gatherKey,gatherId);if(e.resourceKey)ids.set(e.resourceKey,gather?.itemId);
-     if(!gather||!byId(mmos,'items',gather.itemId)||previousItems.has(gather.itemId))fail('Не создан собственный предмет ресурса.');
+     // GatherableSnapshot exposes vendorPrice, but the live GatherableDef does not:
+     // updateGatherable routes it into the newly created backing ItemDef.
+     const {vendorPrice,...gatherFields}=e.gather;
+     verify(gather,gatherFields,row.name+' — ресурс');
+     const item=gather&&byId(mmos,'items',gather.itemId);
+     if(!item||previousItems.has(gather.itemId))fail('Не создан собственный предмет ресурса.');
+     if(vendorPrice!==undefined)verify(item,{vendorPrice},row.name+' — цена предмета ресурса');
+     if(e.gatherKey)ids.set(e.gatherKey,gatherId);if(e.resourceKey)ids.set(e.resourceKey,gather.itemId);
     }
    }else if(mode==='gearSets'){
     mmos.game.updateGearSet(id,p);verify(byId(mmos,mode,id),p,row.name);
