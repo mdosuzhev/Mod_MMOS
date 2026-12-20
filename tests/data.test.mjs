@@ -25,7 +25,7 @@ function fixture(){
  game.patchReward=(id,reward)=>game.updateAchievement(id,{reward});
  game.createRecipe=(id,p)=>{writes++;const r={id:counter++,...structuredClone(p)};get('professions',id).recipes.push(r);return r.id;};
  game.createGatherable=(id)=>{const itemId=game.createItem({kind:'gatherable',name:'Default'});const g={id:counter++,itemId};get('professions',id).gatherables.push(g);return g.id;};
- game.updateGatherable=(id,p)=>{writes++;const g=sim.professions.defs.flatMap(d=>d.gatherables||[]).find(x=>x.id===id);Object.assign(g,structuredClone(p));};
+ game.updateGatherable=(id,p)=>{writes++;const g=sim.professions.defs.flatMap(d=>d.gatherables||[]).find(x=>x.id===id);const {vendorPrice,...fields}=p;Object.assign(g,structuredClone(fields));if(vendorPrice!==undefined)Object.assign(get('items',g.itemId),{vendorPrice,vendorPriceAuto:false});};
  game.assignItemToSet=(id,setId)=>{writes++;get('items',id).setId=setId;return 'ok';};
  return {sim,mmos:{state:{sim},game},writes:()=>writes};
 }
@@ -189,4 +189,23 @@ test('level 1–5 bundle covers each class, includes offhand where supported and
  const craft=sim.professions.defs.find(p=>result.professions.includes(p.id)&&p.recipes.length);assert.equal(craft.recipes.length,6);
  assert.ok(craft.recipes.every(r=>result.items.includes(r.outputItemId)&&result.items.includes(r.inputs[0].itemId)));
  assert.throws(()=>prepareBatchPlan(mmos,build(),build),/существует/);
+});
+
+test('gatherable price is stored only on backing item, and matches the draft',()=>{
+ const {sim,mmos}=fixture(),opt={count:4,seed:3,kind:'gather',level:1,levelMax:60};
+ const rows=generateData(sim,'professions',opt);
+ const result=commitDataPlan(mmos,prepareDataPlan(mmos,'professions',rows,opt));
+ assert.equal(result.professions.length,4);
+ for(const [i,id] of result.professions.entries()){
+  const gather=sim.professions.defs.find(p=>p.id===id).gatherables[0];
+  assert.equal(gather.vendorPrice,undefined);
+  assert.equal(sim.items.defs.find(d=>d.id===gather.itemId).vendorPrice,rows[i].extra.gather.vendorPrice);
+ }
+});
+test('wrong backing item price still rejects and rolls back newly created definitions',()=>{
+ const {sim,mmos}=fixture(),opt={count:1,seed:3,kind:'gather',level:1};
+ const old=structuredClone(sim),update=mmos.game.updateGatherable;
+ mmos.game.updateGatherable=(id,p)=>update(id,{...p,vendorPrice:999});
+ assert.throws(()=>commitDataPlan(mmos,prepareDataPlan(mmos,'professions',generateData(sim,'professions',opt),opt)),/цена предмета ресурса/);
+ assert.deepEqual(sim,old);
 });
