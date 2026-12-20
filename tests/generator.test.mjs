@@ -4,7 +4,7 @@ import {generateClasses,normalize,generateStandaloneAbilities,generateSubclassDr
 import {prepareImport,checkPlan,prepareAbilities,prepareSubclasses,prepareRaces} from '../mod/pack.js';
 
 test('seed deterministic, options hard bounded, unique names and ability ownership',()=>{
- assert.deepEqual(normalize(99,-20,9),{count:6,seed:0,subclasses:4});
+ assert.deepEqual(normalize(99,-20,9),{count:50,seed:0,subclasses:4});
  for(let seed=0;seed<100;seed++)for(let n=1;n<=6;n++)for(let sub=2;sub<=4;sub++){
   const rows=generateClasses(n,seed,sub);
   assert.deepEqual(rows,generateClasses(n,seed,sub));
