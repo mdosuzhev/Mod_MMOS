@@ -42,7 +42,7 @@ export function activate(mmos) {
    const safe=fn=>{if(busyRef.current)return;busyRef.current=true;setBusy(true);try{fn();}catch(e){setStatus(String(e?.message||e));mmos.log.warn(e);}finally{busyRef.current=false;setBusy(false);}};
    const builder=(o)=>()=>o.mode==='levelPack'?levelRows(mmos.state.sim,o):isData?generateData(mmos.state.sim,o.mode,o):nativeRows(mmos.state.sim,o.mode,o);
    const generate=()=>safe(()=>{
-     reset();const effective={...opt,...(mode==='levelPack'?{}:{skip:previousCount(imported,opt),skipExisting:true})};
+     reset();if(imported.has(signature)){setStatus('Этот набор уже импортирован. Измените seed или параметры.');return;}const effective={...opt,skipExisting:true,...(mode==='levelPack'?{}:{skip:previousCount(imported,opt)})};
      const rows=builder(effective)();
      if(!rows.length){setStatus('Новых записей нет: выбранное количество уже создано. Увеличьте количество или измените seed.');return;}
      setDraft({rows,opt:effective,signature,epoch});

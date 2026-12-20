@@ -60,7 +60,7 @@ function mapValue(value, kind, srcPack) {
 function construct(mmos, concepts, source, src, mode) {
  const p=clone(source);
  // Preserve format/version of canonical export, but not any source data or menu settings.
- p.name='MMOS Generator: '+concepts.map(c=>c.key).join(' ');
+ p.name='Сгенерированные классы';
  if(has(p,'description'))p.description='Generated draft classes, subclasses and abilities';
  if(has(p,'packId'))p.packId='mdosuzhev.cg.'+mode.seed+'.'+mode.count+'.'+mode.subclasses+(mode.version?'.v3.'+(mode.autoAbilities===false?'n':'a')+'.'+mode.dualMode:'');
  if(has(p,'revision'))p.revision=1;

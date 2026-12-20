@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.6.6/data.js';
-import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../Mod Content Generator V0.6.6/authoring.js';
-import {recipeRatio} from '../Mod Content Generator V0.6.6/balance.js';
-import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.6.6/batch.js';
-import {fitName} from '../Mod Content Generator V0.6.6/names.js';
+import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.7.0/data.js';
+import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../Mod Content Generator V0.7.0/authoring.js';
+import {recipeRatio} from '../Mod Content Generator V0.7.0/balance.js';
+import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.7.0/batch.js';
+import {fitName,createNameAllocator} from '../Mod Content Generator V0.7.0/names.js';
 function fixture(){
  const sim={unlocks:{},classes:{defs:[{id:1,name:'Танк',armorType:'heavy',availableRoles:['tank'],armamentTypes:['sword']}],weaponTypes:[{key:'sword',mainHand:true,defaultHands:1,offHand:'dualWield',defaultStyle:'melee'}]},abilities:{defs:[{id:2,name:'Коготь',wielder:'mob'},{id:3,name:'Удар',wielder:'player'}]},items:{defs:[{id:4,name:'Руда',kind:'material'},{id:5,name:'Зелье',kind:'consumable'}]},mobDefs:{defs:[{id:6,name:'Волк'}]},mounts:{defs:[{id:7,name:'Лошадь',tier:1,speed:1.3}]},petDefs:{defs:[]},quests:{defs:[]},reputations:{defs:[{id:8,name:'Гильдия'}]},achievements:{defs:[]},titles:{defs:[{id:9,text:'Славный'}]},professions:{defs:[{id:10,name:'Алхимия',recipes:[{id:11,name:'Зелье',requiredLevel:1,outputItemId:5}],gatherables:[]}]},gearSets:{defs:[]},symbols:{defs:[]},races:{defs:[]},settlements:[{id:12,kind:'city',name:'Столица',features:['questGiver']},{id:13,kind:'town',name:'Деревня',features:[]}],npcs:[],mobSpawners:[{id:14,mobDefId:6,x:10,y:15,minLevel:1,maxLevel:5,maxMobs:3}]};
  const game={};let counter=100;let writes=0;
@@ -220,7 +220,7 @@ test('wrong backing item price still rejects and rolls back newly created defini
  const {sim,mmos}=fixture(),opt={count:1,seed:3,kind:'gather',level:1};
  const old=structuredClone(sim),update=mmos.game.updateGatherable;
  mmos.game.updateGatherable=(id,p)=>update(id,{...p,vendorPrice:999});
- assert.throws(()=>commitDataPlan(mmos,prepareDataPlan(mmos,'professions',generateData(sim,'professions',opt),opt)),/цена предмета ресурса/);
+ assert.throws(()=>commitDataPlan(mmos,prepareDataPlan(mmos,'professions',generateData(sim,'professions',opt),opt)),/предмет ресурса.*vendorPrice/);
  assert.deepEqual(sim,old);
 });
 
@@ -321,9 +321,10 @@ test('reported executioner symbol previously truncated: all 11 records fit name 
  assert.equal(result.symbols.length,3);assert.equal(result.subclasses.length,2);assert.equal(result.abilities.length,5);
  assert.equal(sim.symbols.defs.find(s=>s.id===result.symbols[1]).name,symbol.name);
 });
-test('name shortening preserves distinction beyond the game cap and stays deterministic',()=>{
+test('legacy codes are removed and natural collision variants remain deterministic',()=>{
  const prefix='Знак: Очень длинное одинаковое начало имени · ';
- const a=fitName(prefix+'seed-123-1','symbols'),b=fitName(prefix+'seed-123-2','symbols');
+ const claim=createNameAllocator(13);
+ const a=claim(prefix+'seed-123-1','symbols','a'),b=claim(prefix+'seed-123-2','symbols','b');
  assert.notEqual(a,b);assert.ok(a.length<=40&&b.length<=40);assert.equal(fitName(a,'symbols'),a);
  assert.ok(fitName('Очень длинный титул с уникальным названием · 123','titles').length<=24);
  const emoji=fitName('😀'.repeat(50)+' unique','symbols');assert.ok(emoji.length<=40&&!/[\uD800-\uDBFF]$/.test(emoji));
@@ -357,8 +358,8 @@ test('reported tier 1–5 seed gsn5v0: 25 rows import with exact 24-character ti
  const opt={level:1,levelMax:5,seed:parseInt('gsn5v0',36),quality:'auto',giver:'none'},build=()=>levelRows(sim,opt),rows=build();
  assert.equal(rows.length,25);
  const title=rows.find(r=>r.catalog==='titles');
- assert.equal(title.name,'Защитник рубежа ·01zir8e');
- assert.equal(title.patch.text,title.name);assert.equal(title.name.length,24);
+ assert.equal(title.name,'Защитник рубежа');
+ assert.equal(title.patch.text,title.name);assert.ok(title.name.length<=24);
  const result=commitDataPlan(mmos,prepareBatchPlan(mmos,rows,build));
  const titleId=result.titles[0];
  assert.equal(sim.titles.defs.find(t=>t.id===titleId).text,title.name);
@@ -369,10 +370,10 @@ test('reported tier 1–5 seed gsn5v0: 25 rows import with exact 24-character ti
 });
 test('title limit: preserve 24 characters, distinguish full seeds, validate 25-character draft before writes',()=>{
  const {mmos,writes}=fixture();
- const exact='Защитник рубежа ·01zir8e';assert.equal(exact.length,24);
+ const exact='Хранитель далёкого света';assert.equal(exact.length,24);
  assert.equal(fitName(exact,'titles'),exact);
  const raw='Защитник рубежа · 01zir8e';
- const old=fitName(raw,'titles'),other=fitName(raw+'-1','titles');
+ const claim=createNameAllocator(1);const old=claim(raw,'titles','a'),other=claim(raw+'-1','titles','b');
  assert.notEqual(old,other);assert.ok(old.length<=24&&other.length<=24);
  const bad={catalog:'titles',key:'test-title',name:raw,patch:{text:raw,position:'prefix'},extra:{}};
  assert.throws(()=>prepareBatchPlan(mmos,[bad],()=>[bad]),/Недопустимая длина имени titles/);
@@ -381,7 +382,7 @@ test('title limit: preserve 24 characters, distinguish full seeds, validate 25-c
 test('standalone titles remain deterministic and unique across count extensions and seeds',()=>{
  const {sim,mmos}=fixture();
  for(const kind of ['mixed','prefix','suffix']){
-  const opt={count:20,seed:parseInt('gsn5v0',36)+(kind==='prefix'?1:kind==='suffix'?2:0),kind};
+  const opt={count:20,seed:parseInt('gsn5v0',36)+(kind==='prefix'?1:kind==='suffix'?2:0),kind,skipExisting:true};
   const rows=generateData(sim,'titles',opt),smaller=generateData(sim,'titles',{...opt,count:5});
   assert.deepEqual(rows.slice(0,5),smaller);
   assert.ok(rows.every(r=>r.name.length<=24&&r.name===r.patch.text));
@@ -389,4 +390,77 @@ test('standalone titles remain deterministic and unique across count extensions 
   const result=commitDataPlan(mmos,prepareDataPlan(mmos,'titles',rows,opt));
   assert.equal(result.titles.length,20);
  }
+});
+
+function assertNaturalNames(rows){
+ const names=[];
+ for(const r of rows){
+  names.push([r.catalog||'items',r.name]);
+  if(r.catalog==='titles'||r.patch.text!==undefined)assert.equal(r.patch.text,r.name);
+  else assert.equal(r.patch.name,r.name);
+  for(const p of r.extra?.pieces||[])names.push(['items',p.name]);
+  if(r.extra?.gather)names.push(['gatherables',r.extra.gather.name],['items',r.extra.resourceName]);
+  for(const recipe of [...(r.extra?.recipes||[]),...(r.extra?.recipe?[r.extra.recipe]:[])])names.push(['recipes',recipe.name]);
+ }
+ for(const [cat,name] of names){
+  assert.ok(name?.length>0&&name.length<=(cat==='titles'?24:40),cat+': '+name);
+  assert.ok(!/[a-z0-9·#]/iu.test(name),'Technical label: '+name);
+ }
+}
+test('all separate data generators produce natural names in drafts and final definitions',()=>{
+ for(const [mode] of dataTabs){
+  const {sim,mmos}=fixture(),opt={count:mode==='gearSets'?6:20,seed:42,level:3,kind:defaultKind(mode),style:'melee',...opts[mode],skipExisting:true};
+  if(mode==='mobs'){opt.style='random';opt.a='random';}
+  const rows=generateData(sim,mode,opt);
+  assertNaturalNames(rows.map(r=>({...r,catalog:mode})));
+  const plan=prepareDataPlan(mmos,mode,rows,opt);assertNaturalNames(plan.calibrated);
+  const result=commitDataPlan(mmos,plan);
+  for(const cat of Object.keys(result))for(const id of result[cat]){
+   const def=definitions(sim,cat).find(d=>d.id===id);
+   if(def)assert.ok(!/[a-z0-9·#]/iu.test(def.name??def.text),'Saved name: '+(def.name??def.text));
+  }
+ }
+});
+test('50 classes plus level packs and all native catalogs contain no visible codes',()=>{
+ const {sim,mmos}=fixture();sim.classes.defs=[];sim.abilities.defs=[];
+ sim.classes.weaponTypes.push({key:'staff',mainHand:true,defaultHands:2,defaultStyle:'magic',offHand:'no'},{key:'bow',mainHand:true,defaultHands:2,defaultStyle:'ranged',offHand:'no'});
+ const opt={mode:'classes',count:50,seed:4294967295,subclasses:4,dualMode:'auto',autoAbilities:true,skipExisting:true};
+ const build=()=>nativeRows(sim,'classes',opt),rows=build();assertNaturalNames(rows);
+ const result=commitDataPlan(mmos,prepareBatchPlan(mmos,rows,build));
+ assert.equal(result.classes.length,50);
+ const opts={level:1,levelMax:5,seed:7821,skipExisting:true},levelBuild=()=>levelRows(sim,opts),level=levelBuild();
+ assertNaturalNames(level);assert.equal(level.filter(r=>r.catalog==='gearSets').length,100);
+ const res=commitDataPlan(mmos,prepareBatchPlan(mmos,level,levelBuild));assert.equal(res.gearSets.length,100);
+ const newPack=()=>levelRows(sim,{...opts,level:5,levelMax:10});const next=newPack();assertNaturalNames(next);
+ assert.doesNotThrow(()=>prepareBatchPlan(mmos,next,newPack));
+ for(const mode of ['abilities','races'])assertNaturalNames(nativeRows(sim,mode,{mode,count:8,seed:1,role:'damage',style:'magic',minLevel:1,maxLevel:5,wielder:'player',skipExisting:true}));
+});
+test('world collisions use words; extending a previous seed creates only new entries',()=>{
+ const {sim,mmos}=fixture(),opt={mode:'items',seed:42,count:5,kind:'material',level:1,skipExisting:true};
+ const initial=generateData(sim,'items',opt);
+ commitDataPlan(mmos,prepareDataPlan(mmos,'items',initial,opt));
+ const extension={...opt,count:20,skip:previousCount([JSON.stringify(opt)],{...opt,count:20})};
+ assert.equal(extension.skip,5);
+ const next=generateData(sim,'items',extension);
+ assert.equal(next.length,15);assertNaturalNames(next);
+ commitDataPlan(mmos,prepareDataPlan(mmos,'items',next,extension));
+ const different={...opt,seed:43,count:20};const extra=generateData(sim,'items',different);
+ assertNaturalNames(extra);assert.equal(extra.length,20);
+ commitDataPlan(mmos,prepareDataPlan(mmos,'items',extra,different));
+ assert.equal(new Set(sim.items.defs.map(i=>i.name)).size,42);
+});
+test('level sets and resource items display coherent names; historic names stay unchanged',()=>{
+ const {sim,mmos}=fixture();sim.classes.defs[0].name='Страж Севера · 1-2-v6a1-1';
+ const opt={level:1,levelMax:5,seed:parseInt('gsn5v0',36),skipExisting:true},build=()=>levelRows(sim,opt),rows=build();
+ assertNaturalNames(rows);
+ for(const set of rows.filter(r=>r.catalog==='gearSets')){
+  const theme=set.name.replace(/^Комплект\s+/u,'');
+  assert.ok(set.extra.pieces.every(p=>p.name.includes(theme)),JSON.stringify(set.extra.pieces));
+ }
+ const result=commitDataPlan(mmos,prepareBatchPlan(mmos,rows,build));
+ assert.equal(sim.classes.defs[0].name,'Страж Севера · 1-2-v6a1-1');
+ const source=sim.professions.defs.find(p=>p.id===result.professions[0]).gatherables[0];
+ const material=sim.items.defs.find(i=>i.id===source.itemId);
+ assert.equal(material.name,rows.find(r=>r.extra.gather).extra.resourceName);
+ assert.ok(!/[a-z0-9·#]/iu.test(material.name));
 });

@@ -1,3 +1,4 @@
+import {createNameAllocator} from './names.js';
 // Original, data-only content. All random choices are local to the supplied seed.
 const archetypes = [
  {name:'Страж', role:'tank', style:'melee', armor:'heavy', color:0x607d9c, resource:'Стойкость', subs:['Бастион','Щитоносец','Дозорный','Несокрушимый'], attacks:['Удар щитом','Железная воля','Провокация']},
@@ -18,9 +19,9 @@ export function generateClasses(count,seed,subclasses=2,options={}) {
  const rnd=()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};
  const pool=archetypes.slice();
  for(let i=pool.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[pool[i],pool[j]]=[pool[j],pool[i]];}
- const suffix=opt.seed.toString(36)+'-'+opt.subclasses+'-v6'+(options.autoAbilities===false?'n':'a')+(options.dualMode==='off'?'0':options.dualMode==='all'?'2':'1');
+ const claim=createNameAllocator(opt.seed);
  return Array.from({length:opt.count},(_,i)=>pool[i%pool.length]).map((a,i)=>{
-   const title=a.name+' '+epithets[Math.floor(rnd()*epithets.length)]+' · '+suffix+'-'+(i+1);
+   const title=claim(a.name+' '+epithets[Math.floor(rnd()*epithets.length)],'classes','c-'+i);
    const key='c-'+i;
    const variation=0.9+Math.floor(rnd()*5)*0.05;
    const range=a.style==='melee'?2:8;
@@ -36,16 +37,16 @@ export function generateClasses(count,seed,subclasses=2,options={}) {
    const subpool=a.subs.slice();
    for(let i=subpool.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[subpool[i],subpool[j]]=[subpool[j],subpool[i]];}
    const dualWield=a.style==='melee'&&options.dualMode!=='off'&&(options.dualMode==='all'||['Берсерк','Разбойник','Боевой монах'].includes(a.name));
-   return {...a,name:title,key,dualWield,abilities:(options.autoAbilities===false?[]:base).map((b,i)=>({...b,key:key+'-a'+i,name:b.name+' ('+title+')'})),
+   return {...a,name:title,key,dualWield,abilities:(options.autoAbilities===false?[]:base).map((b,i)=>({...b,key:key+'-a'+i,name:claim(b.name,'abilities',key+'-a'+i)})),
      subclasses:subpool.slice(0,opt.subclasses).map((name,i)=>{
-       const sk=key+'-s'+i, subname=name+' ('+title+')', k= a.subs.indexOf(name);
+       const sk=key+'-s'+i, subname=claim(name,'subclasses',sk), k= a.subs.indexOf(name);
        let b;
        if(a.role==='healer') b=k%2===0?heal('Великое исцеление',10,30,7,18):ability('Восстанавливающий свет','ally',10,[{kind:'hot',hps:scale(6),duration:4}],8,16);
        else if(a.role==='tank') b=k%2===0?shield('Стальная крепость',10,25,9,16):ability('Удержание рубежа','enemy',10,[{kind:'damage',amount:scale(15)},{kind:'taunt'}],8,15);
        else b=k%2===0?damage('Мастерский удар',10,27,7,18):ability('Серия ударов','enemy',10,[{kind:'dot',dps:scale(6),duration:4}],8,16);
        // Distinct advanced skill variants, while preserving role and resource.
        if(k>=2)b={...b,minLevel:12,cooldown:b.cooldown+2,cost:{resource:b.cost.resource+3},effects:b.effects.map(e=>e.kind==='damage'||e.kind==='heal'||e.kind==='absorb'?{...e,amount:Math.round(e.amount*1.2)}:e.kind==='dot'?{...e,dps:e.dps+1}:e.kind==='hot'?{...e,hps:e.hps+1}:e)};
-       return {key:sk,name:subname,role:a.role,abilities:options.autoAbilities===false?[]:[{...b,key:sk+'-a',name:b.name+' ('+subname+')'}]};
+       return {key:sk,name:subname,role:a.role,abilities:options.autoAbilities===false?[]:[{...b,key:sk+'-a',name:claim(b.name,'abilities',sk+'-a')}]};
      })};
  });
 }
@@ -66,14 +67,14 @@ export function generateStandaloneAbilities(count,seed,profile={}) {
    role==='healer'?['heal','hot','absorb','heal','damage','hot']:
    role==='support'?['buff','heal','absorb','slow','stun','damage']:
    ['damage','dot','slow','stun','damage','damage'];
- const out=[];
+ const out=[],claim=createNameAllocator(seed);
  for(let i=0;i<n;i++){
    const kind=templates[(i+(wielder==='mob'?(Number(seed)>>>0)%templates.length:0))%templates.length],level=low+Math.floor(rnd()*(high-low+1));
    const magnitude=Math.round((10+level*1.6)*(0.85+rnd()*0.3));
    const ally=['heal','hot','absorb','buff'].includes(kind), target=ally?'ally':'enemy';
    const effect=kind==='damage'||kind==='heal'?{kind,amount:magnitude}:kind==='absorb'?{kind,amount:magnitude,duration:4}:kind==='dot'?{kind,dps:Math.max(1,Math.round(magnitude/4)),duration:4}:kind==='hot'?{kind,hps:Math.max(1,Math.round(magnitude/4)),duration:4}:kind==='buff'?{kind,stat:'damage',mult:1.15,duration:5}:kind==='stun'?{kind,duration:1}:kind==='slow'?{kind,mult:0.7,duration:3}:{kind};
    const pool=ally?support:kind==='dot'?periodic:enemy;
-   const name=pool[Math.floor(rnd()*pool.length)]+' · '+(profile.label||'Общая')+' '+(Number(seed)>>>0).toString(36)+'-'+(i+1)+'-'+low+'-'+high;
+   const name=claim(pool[Math.floor(rnd()*pool.length)],'abilities','ability-'+i);
    out.push({key:'ability-'+i,name,target,minLevel:level,effects:[effect],cooldown:kind==='stun'?12:kind==='taunt'?7:kind==='damage'?4:6+Math.floor(rnd()*4),range:kind==='absorb'?0:ally?8:style==='melee'?2:8,cost:{resource:profile.ownerId==null?0:8+Math.floor(level/5)},...(kind==='absorb'?{selfOnly:true}:{}),wielder});
  }
  return out;
@@ -81,11 +82,11 @@ export function generateStandaloneAbilities(count,seed,profile={}) {
 export function generateSubclassDrafts(parent,count,seed,autoAbilities=true) {
  const n=Math.max(1,Math.min(4,Math.trunc(Number(count)||1)));
  const labels=['Адепт','Мастер','Ветеран','Хранитель','Искатель','Наставник','Дозорный','Провидец'];
- const offset=(Number(seed)>>>0)%labels.length;
+ const offset=(Number(seed)>>>0)%labels.length,claim=createNameAllocator(seed);
  const roles=parent.availableRoles?.length?parent.availableRoles:['damage'];
  return Array.from({length:n},(_,i)=>{
-   const key='specialization-'+i,role=roles[(offset+i)%roles.length],name=labels[(offset+i)%labels.length]+' '+parent.name+' · '+(Number(seed)>>>0).toString(36)+'-'+(i+1)+'-'+(autoAbilities?'a':'n');
-   const abilities=autoAbilities?generateStandaloneAbilities(1,(Number(seed)+i)>>>0,{role,style:parent.attackStyle,ownerId:parent.id,label:name,minLevel:10,maxLevel:12}).slice(-1).map(a=>({...a,key:key+'-a'})):[];
+   const key='specialization-'+i,role=roles[(offset+i)%roles.length],name=claim(labels[(offset+i)%labels.length],'subclasses',key);
+   const abilities=autoAbilities?generateStandaloneAbilities(1,(Number(seed)+i)>>>0,{role,style:parent.attackStyle,ownerId:parent.id,label:name,minLevel:10,maxLevel:12}).slice(-1).map(a=>({...a,key:key+'-a',name:claim(a.name,'abilities',key+'-a')})):[];
    return {key,name,role,abilities};
  });
 }
@@ -105,5 +106,5 @@ export function generateRaces(count,seed,profile={}) {
   {name:'Рогатые странники',head:'antlers',back:'none',bodyScale:1.1,effects:[{stat:'healPower',amount:1},{stat:'maxHealth',amount:10}]}
  ];
  for(let i=pool.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[pool[i],pool[j]]=[pool[j],pool[i]];}
- return pool.slice(0,n).map((r,i)=>({...r,key:'race-'+i,name:r.name+' · '+(Number(seed)>>>0).toString(36)+'-'+(i+1)+'-'+(profile.classId??'all')}));
+ return pool.slice(0,n).map((r,i)=>({...r,key:'race-'+i}));
 }
