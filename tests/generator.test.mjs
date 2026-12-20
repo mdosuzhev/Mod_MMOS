@@ -24,19 +24,20 @@ test('seed deterministic, options hard bounded, unique names and ability ownersh
 });
 // Synthetic fixture only; this deliberately exercises two plausible adapter shapes.
 // It is NOT the game engine nor evidence that a specific portable schema is supported in MMOS.
-function mock({nested=false,bad=false,locked=false,warning=false,extra=false}={}){
+function mock({nested=false,bad=false,locked=false,warning=false,extra=false,observed=false}={}){
  const classes=[{id:1,name:'Preset',symbol:'existing',attackStyle:'melee',armorType:'heavy',armamentTypes:['sword']}];
  const abilities=[{id:1,name:'Preset hit',icon:'existing-attack',wielder:'player',target:'enemy',effects:[{kind:'damage',amount:10}]},{id:2,name:'Preset heal',icon:'existing-heal',wielder:'player',target:'ally',effects:[{kind:'heal',amount:10}]}];
  const entry=(key,data)=>nested?{key,data}:{key,...data};
  const body=r=>nested?r.data:r;
- const sample={format:'synthetic-fixture',formatVersion:1,gameVersion:'fixture',packId:'source',revision:4,entries:{classes:[entry('old',{name:'Preset',availableRoles:['tank'],armamentTypes:['sword']})],abilities:[entry('old',{name:'Preset hit',classRefs:[]})]},collections:[{key:'old'}],menuSettings:{classes:{}},worldMap:{fake:true}};
+ const sample={format:'synthetic-fixture',formatVersion:1,gameVersion:'fixture',packId:'source',revision:4,entries:{classes:[entry('old',{name:'Preset',availableRoles:['tank'],armamentTypes:['sword'],...(observed?{pets:[]}: {})})],abilities:[entry('old',{name:'Preset hit',classRefs:[]})]},collections:[{key:'old'}],menuSettings:{classes:{}},worldMap:{fake:true}};
  let calls=0;
  const game={
   exportContentPack:()=>({json:JSON.stringify(sample),warnings:[]}),
   planContentPackImport(raw){
    calls++;const p=JSON.parse(raw);
    assert.equal(p.format,sample.format);assert.equal(p.revision,1);assert.deepEqual(p.collections,[]);assert.ok(!p.worldMap&&!p.menuSettings);
-   const fields=nested?['classId','abilityIds']:['classRef','abilityRefs'];
+   const fields=observed?['class','abilities']:nested?['classId','abilityIds']:['classRef','abilityRefs'];
+   if(observed&&p.entries.classes.some(r=>!Array.isArray(body(r).pets)))return {errors:[{code:'badEntry',catalog:'classes',field:'pets'}]};
    if(p.entries.subclasses.some(r=>!body(r)[fields[0]]||!body(r)[fields[1]]))return {errors:[{code:'badEntry'}]};
    const ids={};for(const [cat,rows] of Object.entries(p.entries))ids[cat]=new Map(rows.map((r,i)=>[r.key,i+10]));
    const resolve=r=>ids[r.catalog]?.get(r.key);
@@ -68,4 +69,14 @@ for(const k of ['bad','locked','warning','extra'])test('fails closed: '+k,()=>{
 test('no game export without exemplar classes',()=>{
  const {mmos}=mock();mmos.state.sim.classes.defs=[];
  assert.throws(()=>prepareImport(mmos,generateClasses(1,1,2),normalize(1,1,2)),/хотя бы один/);
+});
+
+test('regression: observed MMOS requires pets and subclass class/abilities',()=>{
+ const {mmos,calls}=mock({observed:true});
+ const opt=normalize(6,1,2), p=prepareImport(mmos,generateClasses(6,1,2),opt);
+ const raw=JSON.parse(p.raw);
+ assert.equal(calls(),1);
+ assert.ok(raw.entries.classes.every(c=>Array.isArray(c.pets)&&!c.pets.length));
+ assert.ok(raw.entries.subclasses.every(s=>s.class.catalog==='classes'&&s.abilities[0].catalog==='abilities'));
+ assert.equal(p.plan.defs.abilities.length,30);
 });
