@@ -25,7 +25,7 @@ export function generateClasses(count,seed,subclasses=2,options={}) {
    const variation=0.9+Math.floor(rnd()*5)*0.05;
    const range=a.style==='melee'?2:8;
    const scale=n=>Math.round(n*variation);
-   const ability=(name,target,minLevel,effects,cooldown,cost,extra={})=>({name,target,minLevel,effects,cooldown,cost:{resource:cost},range:target==='ally'?8:range,...extra});
+   const ability=(name,target,minLevel,effects,cooldown,cost,extra={})=>({name,target,minLevel,effects,cooldown,cost:{resource:cost},range:extra.selfOnly?0:target==='ally'?8:range,...extra});
    const damage=(name,lvl,base,cd,cost)=>ability(name,'enemy',lvl,[{kind:'damage',amount:scale(base)}],cd,cost);
    const heal=(name,lvl,base,cd,cost)=>ability(name,'ally',lvl,[{kind:'heal',amount:scale(base)}],cd,cost);
    const shield=(name,lvl,base,cd,cost)=>ability(name,'ally',lvl,[{kind:'absorb',amount:scale(base),duration:4}],cd,cost,{selfOnly:true});
@@ -74,7 +74,7 @@ export function generateStandaloneAbilities(count,seed,profile={}) {
    const effect=kind==='damage'||kind==='heal'?{kind,amount:magnitude}:kind==='absorb'?{kind,amount:magnitude,duration:4}:kind==='dot'?{kind,dps:Math.max(1,Math.round(magnitude/4)),duration:4}:kind==='hot'?{kind,hps:Math.max(1,Math.round(magnitude/4)),duration:4}:kind==='buff'?{kind,stat:'damage',mult:1.15,duration:5}:kind==='stun'?{kind,duration:1}:kind==='slow'?{kind,mult:0.7,duration:3}:{kind};
    const pool=ally?support:kind==='dot'?periodic:enemy;
    const name=pool[Math.floor(rnd()*pool.length)]+' · '+(profile.label||'Общая')+' '+(Number(seed)>>>0).toString(36)+'-'+(i+1)+'-'+low+'-'+high;
-   out.push({key:'ability-'+i,name,target,minLevel:level,effects:[effect],cooldown:kind==='stun'?12:kind==='taunt'?7:kind==='damage'?4:6+Math.floor(rnd()*4),range:ally?8:style==='melee'?2:8,cost:{resource:profile.ownerId==null?0:8+Math.floor(level/5)},...(kind==='absorb'?{selfOnly:true}:{}),wielder});
+   out.push({key:'ability-'+i,name,target,minLevel:level,effects:[effect],cooldown:kind==='stun'?12:kind==='taunt'?7:kind==='damage'?4:6+Math.floor(rnd()*4),range:kind==='absorb'?0:ally?8:style==='melee'?2:8,cost:{resource:profile.ownerId==null?0:8+Math.floor(level/5)},...(kind==='absorb'?{selfOnly:true}:{}),wielder});
  }
  return out;
 }

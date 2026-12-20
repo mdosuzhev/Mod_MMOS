@@ -82,7 +82,7 @@ function construct(mmos, concepts, source, src, mode) {
  const roleValue=(r)=>mode.portable?mapValue(r,'roles',source):r;
  const weaponValue=(w)=>mode.portable?mapValue(w,'weaponTypes',source):w;
  function addAbility(a,c,sub) {
-   const d={name:a.name,icon:iconFor(src,a.target,a.effects),target:a.target,wielder:'player',radius:0,aoeShape:'circle',delivery:'direct',chainTargets:2,chainRange:1,terrainDuration:1,terrainAnchor:'target',range:a.range,castTime:0,effects:a.effects,cost:a.cost,cooldown:a.cooldown,allowAll:false,roles:[],minLevel:a.minLevel,visual:c.style==='magic'?'bolt':'burst',color:c.color,ranks:[]};
+   const d={name:a.name,icon:iconFor(src,a.target,a.effects),target:a.target,wielder:'player',radius:0,aoeShape:'circle',delivery:'direct',chainTargets:2,chainRange:1,terrainDuration:1,terrainAnchor:'target',range:a.selfOnly?0:a.range,castTime:0,effects:a.effects,cost:a.cost,cooldown:a.cooldown,allowAll:false,roles:[],minLevel:a.minLevel,visual:c.style==='magic'?'bolt':'burst',color:c.color,ranks:[]};
    if(a.selfOnly)d.selfOnly=true;
    d[classField]=sub?[]:[ref('classes',c.key)];
    put('abilities',a.key,d);expected.abilities.push({key:a.key,def:d,owner:sub?null:c.key,sub:sub?.key});
@@ -228,7 +228,7 @@ function cleanEnvelope(source,mode,opt){
 }
 function supplementalAbility(src,a,opt,ownerRef,abilitySample,shape,pack,expected){
  const wielder=a.wielder||opt.wielder||'player';
- const d={name:a.name,icon:iconFor(src,a.target,a.effects,wielder),target:a.target,wielder,radius:0,aoeShape:'circle',delivery:'direct',chainTargets:2,chainRange:1,terrainDuration:1,terrainAnchor:'target',range:a.range,castTime:0,effects:a.effects,cost:a.cost,cooldown:a.cooldown,allowAll:wielder==='player'&&!ownerRef&&!opt.subclass,roles:[],minLevel:a.minLevel,visual:opt.style==='magic'?'bolt':'burst',color:opt.color??0x789bc1,ranks:[]};
+ const d={name:a.name,icon:iconFor(src,a.target,a.effects,wielder),target:a.target,wielder,radius:0,aoeShape:'circle',delivery:'direct',chainTargets:2,chainRange:1,terrainDuration:1,terrainAnchor:'target',range:a.selfOnly?0:a.range,castTime:0,effects:a.effects,cost:a.cost,cooldown:a.cooldown,allowAll:wielder==='player'&&!ownerRef&&!opt.subclass,roles:[],minLevel:a.minLevel,visual:opt.style==='magic'?'bolt':'burst',color:opt.color??0x789bc1,ranks:[]};
  if(a.selfOnly)d.selfOnly=true;
  const field=pickField(abilitySample,['classes','classRefs','classIds'],'classes');
  d[field]=ownerRef?[ownerRef]:[];

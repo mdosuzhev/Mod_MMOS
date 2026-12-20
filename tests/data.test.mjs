@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.6.3/data.js';
-import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../Mod Content Generator V0.6.3/authoring.js';
-import {recipeRatio} from '../Mod Content Generator V0.6.3/balance.js';
-import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.6.3/batch.js';
+import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.6.4/data.js';
+import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../Mod Content Generator V0.6.4/authoring.js';
+import {recipeRatio} from '../Mod Content Generator V0.6.4/balance.js';
+import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.6.4/batch.js';
 function fixture(){
  const sim={unlocks:{},classes:{defs:[{id:1,name:'Танк',armorType:'heavy',availableRoles:['tank'],armamentTypes:['sword']}],weaponTypes:[{key:'sword',mainHand:true,defaultHands:1,offHand:'dualWield',defaultStyle:'melee'}]},abilities:{defs:[{id:2,name:'Коготь',wielder:'mob'},{id:3,name:'Удар',wielder:'player'}]},items:{defs:[{id:4,name:'Руда',kind:'material'},{id:5,name:'Зелье',kind:'consumable'}]},mobDefs:{defs:[{id:6,name:'Волк'}]},mounts:{defs:[{id:7,name:'Лошадь',tier:1,speed:1.3}]},petDefs:{defs:[]},quests:{defs:[]},reputations:{defs:[{id:8,name:'Гильдия'}]},achievements:{defs:[]},titles:{defs:[{id:9,text:'Славный'}]},professions:{defs:[{id:10,name:'Алхимия',recipes:[{id:11,name:'Зелье',requiredLevel:1,outputItemId:5}],gatherables:[]}]},gearSets:{defs:[]},symbols:{defs:[]},races:{defs:[]},settlements:[{id:12,kind:'city',name:'Столица',features:['questGiver']},{id:13,kind:'town',name:'Деревня',features:[]}],npcs:[],mobSpawners:[{id:14,mobDefId:6,x:10,y:15,minLevel:1,maxLevel:5,maxMobs:3}]};
  const game={};let counter=100;let writes=0;
@@ -23,7 +23,7 @@ function fixture(){
  game.updateSymbol=(id,p)=>updateSymbol(id,{...p,prims:clampPrims(p.prims)});
  // Native Ability editor clamps the inactive chain and terrain parameters even for direct attacks.
  const updateAbility=game.updateAbility;
- game.updateAbility=(id,p)=>updateAbility(id,{...p,chainTargets:Math.max(2,p.chainTargets??2),chainRange:Math.max(1,p.chainRange??1),terrainDuration:Math.max(1,p.terrainDuration??1),terrainAnchor:p.terrainAnchor??'target'});
+ game.updateAbility=(id,p)=>updateAbility(id,{...p,range:p.selfOnly?0:p.range,chainTargets:Math.max(2,p.chainTargets??2),chainRange:Math.max(1,p.chainRange??1),terrainDuration:Math.max(1,p.terrainDuration??1),terrainAnchor:p.terrainAnchor??'target'});
  sim.classes.subclasses=[];
  game.createSubclass=parent=>{writes++;const id=counter++;sim.classes.subclasses.push({id,classId:parent,released:false});return id;};
  game.updateSubclass=(id,p)=>{writes++;Object.assign(sim.classes.subclasses.find(d=>d.id===id),structuredClone(p));};
@@ -247,5 +247,59 @@ test('meaningful ability changes still abort and rollback',()=>{
  const build=()=>nativeRows(sim,'abilities',opt),old=structuredClone(sim),update=mmos.game.updateAbility;
  mmos.game.updateAbility=(id,p)=>update(id,{...p,delivery:'chain'});
  assert.throws(()=>commitDataPlan(mmos,prepareBatchPlan(mmos,build(),build)),/delivery/);
+ assert.deepEqual(sim,old);
+});
+
+test('reported ranger seed 1: retreat self-only range zero and two subclass skills remain attached',()=>{
+ const {sim,mmos}=fixture();sim.classes.defs=[];sim.abilities.defs=[];
+ sim.classes.weaponTypes.push({key:'bow',mainHand:true,defaultHands:2,defaultStyle:'ranged',offHand:'no'},{key:'crossbow',mainHand:true,defaultHands:2,defaultStyle:'ranged',offHand:'no'});
+ const opt={mode:'classes',count:1,seed:1,subclasses:2,dualMode:'auto',autoAbilities:true};
+ const build=()=>nativeRows(sim,'classes',opt),rows=build();
+ assert.equal(rows.length,11);
+ assert.equal(rows.find(r=>r.name.startsWith('Отступление')).patch.range,0);
+ const result=commitDataPlan(mmos,prepareBatchPlan(mmos,rows,build));
+ assert.equal(result.classes.length,1);assert.equal(result.subclasses.length,2);assert.equal(result.abilities.length,5);
+ const retreat=sim.abilities.defs.find(a=>a.name.startsWith('Отступление'));
+ assert.equal(retreat.range,0);assert.equal(retreat.selfOnly,true);assert.equal(retreat.target,'ally');assert.equal(retreat.effects[0].kind,'absorb');
+ for(const sub of sim.classes.subclasses){assert.equal(sub.classId,result.classes[0]);assert.equal(sub.abilityIds.length,1);const skill=sim.abilities.defs.find(a=>a.id===sub.abilityIds[0]);assert.deepEqual(skill.classIds,[]);assert.equal(skill.allowAll,false);}
+ assert.equal(sim.abilities.defs.find(a=>a.name.startsWith('Прицельный выстрел')).range,8);
+});
+test('all six archetypes with four subclass variants survive engine ability clamps across seeds',()=>{
+ for(const seed of [1,2,9,83,parseInt('gsn5v0',36),4294967295]){
+  const {sim,mmos}=fixture();sim.classes.defs=[];sim.abilities.defs=[];
+  sim.classes.weaponTypes.push({key:'staff',mainHand:true,defaultHands:2,defaultStyle:'magic',offHand:'no'},{key:'bow',mainHand:true,defaultHands:2,defaultStyle:'ranged',offHand:'no'});
+  const opt={mode:'classes',count:6,seed,subclasses:4,dualMode:'auto',autoAbilities:true},build=()=>nativeRows(sim,'classes',opt);
+  const result=commitDataPlan(mmos,prepareBatchPlan(mmos,build(),build));
+  assert.equal(result.classes.length,6);assert.equal(result.subclasses.length,24);assert.equal(result.abilities.length,42);
+  assert.ok(sim.abilities.defs.filter(a=>a.selfOnly).every(a=>a.range===0&&a.target==='ally'));
+  assert.ok(sim.abilities.defs.filter(a=>!a.selfOnly).every(a=>a.range===2||a.range===8));
+ }
+});
+test('standalone spells: all roles and styles, plus mob moves, respect targets and native defaults',()=>{
+ for(const role of ['damage','tank','healer','support'])for(const style of ['melee','ranged','magic']){
+  const {sim,mmos}=fixture(),opt={mode:'abilities',count:24,seed:17,role,style,wielder:'player',classId:1,minLevel:1,maxLevel:60},build=()=>nativeRows(sim,'abilities',opt);
+  const result=commitDataPlan(mmos,prepareBatchPlan(mmos,build(),build));assert.equal(result.abilities.length,24);
+  assert.ok(sim.abilities.defs.filter(a=>a.selfOnly).every(a=>a.range===0));
+  assert.ok(sim.abilities.defs.filter(a=>result.abilities.includes(a.id)).every(a=>a.classIds.includes(1)&&a.delivery==='direct'));
+ }
+ for(const style of ['melee','ranged','magic']){
+  const {sim,mmos}=fixture(),opt={mode:'abilities',count:24,seed:17,role:'damage',style,wielder:'mob',classId:null,minLevel:1,maxLevel:60},build=()=>nativeRows(sim,'abilities',opt);
+  const result=commitDataPlan(mmos,prepareBatchPlan(mmos,build(),build));assert.equal(result.abilities.length,24);
+  assert.ok(sim.abilities.defs.filter(a=>result.abilities.includes(a.id)).every(a=>a.wielder==='mob'&&a.classIds.length===0&&a.cost.resource===0));
+ }
+});
+test('ability contradiction is rejected before writes',()=>{
+ const {sim,mmos,writes}=fixture(),opt={mode:'abilities',count:1,seed:1,role:'damage',style:'melee',wielder:'player',classId:1,minLevel:1,maxLevel:1};
+ const bad=()=>nativeRows(sim,'abilities',opt).map(r=>r.catalog==='abilities'?{...r,patch:{...r.patch,selfOnly:true,range:8}}:r);
+ assert.throws(()=>prepareBatchPlan(mmos,bad(),bad),/дальность 0/);assert.equal(writes(),0);
+});
+
+test('subclass attachment may not silently corrupt earlier class ability ownership',()=>{
+ const {sim,mmos}=fixture();sim.classes.defs=[];sim.abilities.defs=[];
+ sim.classes.weaponTypes.push({key:'bow',mainHand:true,defaultHands:2,defaultStyle:'ranged',offHand:'no'});
+ const opt={mode:'classes',count:1,seed:1,subclasses:1,dualMode:'auto',autoAbilities:true},build=()=>nativeRows(sim,'classes',opt),old=structuredClone(sim);
+ const update=mmos.game.updateSubclass;
+ mmos.game.updateSubclass=(id,p)=>{update(id,p);sim.abilities.defs.find(a=>a.classIds?.length).classIds=[];};
+ assert.throws(()=>commitDataPlan(mmos,prepareBatchPlan(mmos,build(),build)),/итоговая проверка.*classIds/);
  assert.deepEqual(sim,old);
 });

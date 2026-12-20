@@ -13,7 +13,7 @@ function symbol(name,seed){
 function addSymbol(rows,key,name,seed){const n='Знак: '+name;rows.push(row('symbols',key,n,symbol(n,seed)));return ref(key,'sym-');}
 // Direct attacks do not author inactive chain/terrain settings; MMOS supplies its own valid defaults.
 function abilityPatch(a,style,color,icon,owner,sub=false){
- return {name:a.name,icon,target:a.target,wielder:a.wielder||'player',radius:0,aoeShape:'circle',delivery:'direct',range:a.range,castTime:0,effects:a.effects,cost:a.cost,cooldown:a.cooldown,allowAll:!owner&&!sub&&a.wielder!=='mob',roles:[],classIds:owner?[owner]:[],minLevel:a.minLevel,visual:style==='magic'?'bolt':'burst',color:color??0x789bc1,ranks:[],...(a.selfOnly?{selfOnly:true}:{})};
+ return {name:a.name,icon,target:a.target,wielder:a.wielder||'player',radius:0,aoeShape:'circle',delivery:'direct',range:a.selfOnly?0:a.range,castTime:0,effects:a.effects,cost:a.cost,cooldown:a.cooldown,allowAll:!owner&&!sub&&a.wielder!=='mob',roles:[],classIds:owner?[owner]:[],minLevel:a.minLevel,visual:style==='magic'?'bolt':'burst',color:color??0x789bc1,ranks:[],...(a.selfOnly?{selfOnly:true}:{})};
 }
 function availableWeapons(sim,style,dual){
  return activeWeapons(sim).filter(w=>w.mainHand&&!w.guard&&w.defaultStyle===style&&(!dual||w.defaultHands===1&&w.offHand!=='no'));

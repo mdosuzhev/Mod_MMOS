@@ -76,6 +76,14 @@ function validateBatch(mmos,rows){
  for(const r of rows){
   if(!specs[r.catalog])fail('Неизвестный каталог '+r.catalog);
   requireVerbs(mmos,r.catalog,[r]);walk(r.patch);walk(r.extra);
+  if(r.catalog==='abilities'){
+   const a=r.patch;
+   if(a.selfOnly&&(a.target!=='ally'||a.range!==0))fail('Способность '+r.name+' на себя должна иметь цель ally и дальность 0.');
+   if(!['enemy','ally'].includes(a.target)||!['player','mob'].includes(a.wielder)||!['direct','chain','terrain'].includes(a.delivery))fail('Некорректная цель, владелец или доставка: '+r.name);
+   if(!Number.isInteger(a.minLevel)||a.minLevel<1||a.minLevel>60||!Number.isFinite(a.range)||a.range<0||!Number.isFinite(a.cooldown)||a.cooldown<0)fail('Некорректный уровень, дальность или перезарядка: '+r.name);
+   if(a.wielder==='mob'&&(a.allowAll||a.classIds?.length||a.ranks?.length||a.cost?.resource>0))fail('Способность моба не должна требовать класс, ранг или ресурс игрока: '+r.name);
+   if(!Array.isArray(a.effects)||!a.effects.length)fail('Способность без эффектов: '+r.name);
+  }
   if(available.has(r.key))fail('Повтор ключа '+r.key);
   if(!names.has(r.catalog))names.set(r.catalog,new Set(rawDefinitions(mmos.state.sim,r.catalog).map(nameOf)));
   const n=names.get(r.catalog);if(n.has(r.name))fail('Такое имя уже существует: '+r.name);n.add(r.name);
@@ -191,6 +199,12 @@ function commitRows(mmos,rows){
     mmos.game[specs[mode][1]](id,p);
     verify(byId(mmos,mode,id),p,row.name);
    }
+  }
+  // Later association operations must not silently change a previously authored spell/class.
+  for(const row of rows)if(['classes','subclasses','abilities'].includes(row.catalog)){
+   const id=ids.get(row.key),p=resolve(row.patch);
+   verify(byId(mmos,row.catalog,id),p,row.name+' — итоговая проверка');
+   if(row.catalog==='subclasses')verify(byId(mmos,row.catalog,id),{classId:resolve(row.extra.parent),released:false},row.name+' — родительский класс');
   }
   for(const x of created)(results[x.catalog]||(results[x.catalog]=[])).push(x.id);
   Object.defineProperty(results,'balanceNotes',{value:balanceNotes,enumerable:false});
