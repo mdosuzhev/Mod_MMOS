@@ -5,8 +5,16 @@ export const dataTabs=[
  ['items','Предметы'],['gearSets','Комплекты'],['professions','Профессии'],['symbols','Символы']
 ];
 const list=x=>Array.isArray(x)?x:[];
-const registryKeys={items:'items',mobs:'mobDefs',mounts:'mounts',pets:'petDefs',quests:'quests',reputations:'reputations',achievements:'achievements',titles:'titles',professions:'professions',gearSets:'gearSets',symbols:'symbols',classes:'classes',abilities:'abilities'};
-export function definitions(sim,catalog){return catalog==='subclasses'?list(sim.classes?.subclasses):list(sim[registryKeys[catalog]]?.defs??sim[registryKeys[catalog]]);}
+const registryKeys={items:'items',mobs:'mobDefs',mounts:'mounts',pets:'petDefs',quests:'quests',reputations:'reputations',achievements:'achievements',titles:'titles',professions:'professions',gearSets:'gearSets',symbols:'symbols',races:'races',classes:'classes',abilities:'abilities'};
+export function rawDefinitions(sim,catalog){return catalog==='subclasses'?list(sim.classes?.subclasses):list(sim[registryKeys[catalog]]?.defs??sim[registryKeys[catalog]]);}
+export function definitions(sim,catalog){
+ const retired=new Set(list(sim.contentPacks?.installations).filter(p=>p.enabled===false).flatMap(p=>Object.values(p.entries?.[catalog]||{})));
+ return rawDefinitions(sim,catalog).filter(d=>!d.unavailable&&!retired.has(d.id)&&(catalog!=='subclasses'||definitions(sim,'classes').some(c=>c.id===d.classId)));
+}
+export function activeWeapons(sim){
+ const retired=new Set(list(sim.contentPacks?.installations).filter(p=>p.enabled===false).flatMap(p=>Object.values(p.entries?.weaponTypes||{})).flatMap(id=>[String(id),'wt-'+id]));
+ return list(sim.classes?.weaponTypes).filter(w=>!w.unavailable&&!retired.has(w.key));
+}
 const nameOf=d=>d.name??d.text??('#'+d.id);
 const bound=(n,min,max,base)=>Number.isFinite(Number(n))?Math.max(min,Math.min(max,Math.trunc(Number(n)))):base;
 const pick=(arr,id)=>arr.find(d=>String(d.id)===String(id));
@@ -15,11 +23,11 @@ const selected=(sim,catalog,id,required=false)=>{
  if(id==null||id==='none'||id==='all'||id===''){if(required)throw Error('Выберите '+catalog+'.');return null;}
  return needs(pick(definitions(sim,catalog),id),'Выбранная запись исчезла: '+catalog+' #'+id);
 };
-function giverList(sim){return [...list(sim.settlements).filter(s=>list(s.features).includes('questGiver')).map(s=>({id:s.id,kind:s.kind,name:s.name})),...list(sim.npcs).map(n=>({id:n.id,kind:'npc',name:n.name}))];}
+export function giverList(sim){return [...list(sim.settlements).filter(s=>list(s.features).includes('questGiver')).map(s=>({id:s.id,kind:s.kind,name:s.name})),...list(sim.npcs).map(n=>({id:n.id,kind:'npc',name:n.name}))];}
 function visitList(sim){return [...list(sim.settlements).map(s=>({id:s.id,kind:s.kind,name:s.name})),...list(sim.npcs).map(n=>({id:n.id,kind:'npc',name:n.name}))];}
 function locationByToken(rows,token){return rows.find(r=>r.kind+':'+r.id===token);}
-const campList=sim=>list(sim.mobSpawners).map((s,i)=>s&&s.mobDefId!=null&&s.maxMobs!==0?{id:i,placementId:s.id,mobDefId:s.mobDefId,level:s.minLevel,maxLevel:s.maxLevel,x:s.x,y:s.y,name:(pick(definitions(sim,'mobs'),s.mobDefId)?.name||'Лагерь')+' · '+s.minLevel+'–'+s.maxLevel+' (#'+i+')'}:null).filter(Boolean);
-const professionSources=sim=>definitions(sim,'professions').flatMap(p=>[...list(p.recipes).map(r=>({id:r.id,name:p.name+' / '+r.name,activity:'craft',level:r.requiredLevel||1,professionId:p.id,outputItemId:r.outputItemId})),...list(p.gatherables).map(g=>({id:g.id,name:p.name+' / '+g.name,activity:'gather',level:g.requiredLevel||1,professionId:p.id,outputItemId:g.itemId}))]);
+const campList=sim=>list(sim.mobSpawners).map((s,i)=>s&&s.mobDefId!=null&&s.maxMobs!==0&&pick(definitions(sim,'mobs'),s.mobDefId)?{id:i,placementId:s.id,mobDefId:s.mobDefId,level:s.minLevel,maxLevel:s.maxLevel,x:s.x,y:s.y,name:(pick(definitions(sim,'mobs'),s.mobDefId)?.name||'Лагерь')+' · '+s.minLevel+'–'+s.maxLevel+' (#'+i+')'}:null).filter(Boolean);
+const professionSources=sim=>definitions(sim,'professions').flatMap(p=>[...list(p.recipes).filter(r=>definitions(sim,'items').some(x=>x.id===r.outputItemId)&&list(r.inputs).every(i=>definitions(sim,'items').some(x=>x.id===i.itemId))).map(r=>({id:r.id,name:p.name+' / '+r.name,activity:'craft',level:r.requiredLevel||1,professionId:p.id,outputItemId:r.outputItemId})),...list(p.gatherables).filter(g=>definitions(sim,'items').some(x=>x.id===g.itemId)).map(g=>({id:g.id,name:p.name+' / '+g.name,activity:'gather',level:g.requiredLevel||1,professionId:p.id,outputItemId:g.itemId}))]);
 const usableItem=i=>!i.shopToken&&!i.difficultyTier&&i.kind!=='questItem';
 const option=(id,label)=>[String(id),label];
 const options=(sim,catalog,filter=()=>true)=>definitions(sim,catalog).filter(filter).map(d=>option(d.id,nameOf(d)+' (#'+d.id+')'));
@@ -28,9 +36,9 @@ const required=rows=>[['none','Выберите…'],...rows];
 export function dataControls(sim,mode,opt){
  const items=options(sim,'items',usableItem),abilities=options(sim,'abilities',a=>a.wielder==='mob'),titles=options(sim,'titles'),reps=options(sim,'reputations'),classes=options(sim,'classes'),mounts=options(sim,'mounts'),pets=options(sim,'pets');
  const c=(key,label,opts)=>({key,label,options:opts});
- const style=c('style','Стиль атаки',[['melee','Ближний бой'],['ranged','Дальний бой'],['magic','Магия']]);
+ const style=c('style','Стиль атаки',[...(mode==='mobs'?[['random','Случайный']]:[]),['melee','Ближний бой'],['ranged','Дальний бой'],['magic','Магия']]);
  switch(mode){
- case 'mobs': return [style,c('a','Способность',optional(abilities)),c('b','Предмет в добыче',optional(items)),c('c','Репутация за убийство',optional(reps)),c('d','Редкий транспорт в добыче',optional(mounts)),c('e','Редкий питомец в добыче',optional(pets))];
+ case 'mobs': return [style,c('a','Способность',[['random','Создать случайную способность'],...optional(abilities)]),c('b','Предмет в добыче',optional(items)),c('c','Репутация за убийство',optional(reps)),c('d','Редкий транспорт в добыче',optional(mounts)),c('e','Редкий питомец в добыче',optional(pets))];
  case 'pets': return [style,c('a','Боевая способность',optional(abilities))];
  case 'mounts':return [];
  case 'items':return [c('kind','Тип',[['mixed','Разные'],['gear','Экипировка'],['material','Материал'],['consumable','Расходник'],['questItem','Предмет задания']]),...(opt.kind==='gear'||opt.kind==='mixed'?[c('a','Ограничение по классу',optional(classes,'Любой совместимый класс')),c('b','Способность экипировки',optional(options(sim,'abilities',x=>x.wielder==='player'))),c('c','Ограничение по подклассу',optional(options(sim,'subclasses',x=>String(x.classId)===opt.a),'Любой подкласс'))]:[])];
@@ -53,17 +61,18 @@ const unlockBy={items:'items',gearSets:'gear',pets:'pets',mounts:'stables',profe
 function requireUnlock(sim,flag){if(flag&&sim.unlocks?.[flag]===false)throw Error('В текущем мире не открыта возможность: '+flag+'. Откройте её штатным способом.');}
 const stems=['Северный','Сумеречный','Пепельный','Рунный','Дозорный','Лунный','Медный','Янтарный','Тихий','Грозовой','Дальний','Ветреный'];
 const nouns={mobs:['разведчик','страж','скиталец','ловчий','налётчик'],mounts:['скакун','путник','верховой зверь','рысак'],pets:['спутник','хранитель','союзник','дозорный'],reputations:['Круг','Орден','Союз','Братство'],professions:['Промысел','Искусство','Школа','Ремесло'],titles:['Хранитель','Странник','Следопыт','Защитник','Искатель'],gearSets:['Рубеж','Дозор','Заря','Предел']};
-function gearDraft(sim,roleClass,ability,level,i,rnd,slotWanted,rarity){
+export function gearDraft(sim,roleClass,ability,level,i,rnd,slotWanted,rarity){
  const armor=roleClass?.armorType||['cloth','light','medium','heavy'][Math.floor(rnd()*4)];
  const role=roleClass?.availableRoles?.[0]||'damage';
- const allWeapons=list(sim.classes?.weaponTypes).filter(w=>w.mainHand&&!w.guard&&(!roleClass||list(roleClass.armamentTypes).includes(w.key)));
+ const allowed=activeWeapons(sim).filter(w=>!roleClass||list(roleClass.armamentTypes).includes(w.key));
+ const allWeapons=allowed.filter(w=>slotWanted==='offhand'?w.defaultHands===1&&w.offHand!=='no'&&(w.guard||roleClass?.dualWield||w.offHand==='free'):w.mainHand&&!w.guard);
  let slot=slotWanted||['head','armor','weapon'][i%3];
- if(slot==='weapon'&&!allWeapons.length){if(slotWanted)throw Error('Нет оружия для выбранного класса.');slot='armor';}
- const weapon=slot==='weapon'?allWeapons[Math.floor(rnd()*allWeapons.length)]:null;
+ if((slot==='weapon'||slot==='offhand')&&!allWeapons.length){if(slotWanted)throw Error('Нет оружия для выбранного класса.');slot='armor';}
+ const weapon=(slot==='weapon'||slot==='offhand')?allWeapons[Math.floor(rnd()*allWeapons.length)]:null;
  const quality=rarity==null||rarity==='auto'?(level>=20?2:level>=8?1:0):bound(rarity,0,4,0);
  const budget=Math.max(1,Math.round((level+4)*(1+quality*.25)));
  const stat=role==='tank'?'maxHealth':role==='healer'?'healPower':'damage';
- const effects=slot==='weapon'?[{stat:'damage',amount:Math.max(1,Math.round(budget/2))}]:[{stat,amount:stat==='maxHealth'?budget:Math.max(1,Math.round(budget/3))},{stat:'armor',amount:Math.max(1,Math.round(budget/4))}].filter((r,j,a)=>a.findIndex(x=>x.stat===r.stat)===j);
+ const effects=weapon&&!weapon.guard?[{stat:'damage',amount:Math.max(1,Math.round(budget/2))}]:[{stat,amount:stat==='maxHealth'?budget:Math.max(1,Math.round(budget/3))},{stat:'armor',amount:Math.max(1,Math.round(budget/4))}].filter((r,j,a)=>a.findIndex(x=>x.stat===r.stat)===j);
  return {kind:'gear',slot,quality,minLevel:level,stackSize:1,healAmount:0,vendorPriceAuto:true,vendorSellable:true,effects,classIds:roleClass?[roleClass.id]:null,...(weapon?{armamentType:weapon.key,twoHanded:weapon.defaultHands===2,...(weapon.defaultHands===1&&weapon.offHand!=='no'?{eitherHand:true}:{})}:{armorType:armor}),...(ability?{abilityIds:[ability.id]}:{})};
 }
 export function generateData(sim,mode,opt){
@@ -72,23 +81,25 @@ export function generateData(sim,mode,opt){
  let s=Number(opt.seed)>>>0;
  const rnd=()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};
  const kind=opt.kind||defaultKind(mode),style=['melee','ranged','magic'].includes(opt.style)?opt.style:'melee';
- const signature=[(Number(opt.seed)>>>0).toString(36),count,baseLevel,levelMax,opt.quality,kind,opt.a,opt.b,opt.c,opt.d,opt.e,opt.f,style].join('|');
+ const signature=[(Number(opt.seed)>>>0).toString(36),mode,baseLevel,levelMax,opt.quality||'auto',kind,...['a','b','c','d','e','f'].map(k=>opt[k]||'none'),opt.style||style].join('|');
  let hash=2166136261;for(const c of signature)hash=Math.imul(hash^c.charCodeAt(0),16777619)>>>0;
  const suffix=hash.toString(36);
  const out=[];
  const a=opt.a,b=opt.b,c=opt.c;
  for(let i=0;i<count;i++){
-  const level=count===1?baseLevel:Math.round(baseLevel+(levelMax-baseLevel)*i/(count-1));
+  const span=levelMax-baseLevel+1,offset=i%span;
+  const level=baseLevel+(offset%2?span-1-Math.floor(offset/2):Math.floor(offset/2));
   const stem=stems[Math.floor(rnd()*stems.length)],serial=suffix+'-'+(i+1),makeName=n=>n+' · '+serial;
   const noun=nouns[mode]?.[i%nouns[mode].length]||'';
   let name=makeName(stem+' '+noun),patch={},extra={};
   if(mode==='mobs'){
-   const ability=selected(sim,'abilities',a),item=selected(sim,'items',b),rep=selected(sim,'reputations',c),mount=selected(sim,'mounts',opt.d),pet=selected(sim,'pets',opt.e);
+   const mobStyle=opt.style==='random'?['melee','ranged','magic'][Math.floor(rnd()*3)]:style;
+   const ability=a==='random'?null:selected(sim,'abilities',a),item=selected(sim,'items',b),rep=selected(sim,'reputations',c),mount=selected(sim,'mounts',opt.d),pet=selected(sim,'pets',opt.e);
    if(ability){requireUnlock(sim,'mobAbilities');if(ability.wielder!=='mob')throw Error('Выберите способность моба.');}
    if(item){requireUnlock(sim,'items');if(!usableItem(item))throw Error('Этот предмет нельзя положить в обычную добычу.');}
    if(rep)requireUnlock(sim,'reputations');if(mount)requireUnlock(sim,'stables');if(pet)requireUnlock(sim,'pets');
-   patch={name,attackStyle:style,attackRange:style==='melee'?2:8,abilityIds:ability?[ability.id]:[],dropTable:[...(item?[{itemId:item.id,chance:20,qtyMin:1,qtyMax:1}]:[]),...(mount?[{itemId:-2,mountId:mount.id,chance:1}]:[]),...(pet?[{itemId:-4,petId:pet.id,chance:2}]:[])],reputationRewards:rep?[{reputationId:rep.id,amount:5}]:[]};
-   extra={ability:ability?.name,item:item?.name,reputation:rep?.name,mount:mount?.name,pet:pet?.name};
+   patch={name,attackStyle:mobStyle,attackRange:mobStyle==='melee'?2:8,abilityIds:ability?[ability.id]:[],dropTable:[...(item?[{itemId:item.id,chance:20,qtyMin:1,qtyMax:1}]:[]),...(mount?[{itemId:-2,mountId:mount.id,chance:1}]:[]),...(pet?[{itemId:-4,petId:pet.id,chance:2}]:[])],reputationRewards:rep?[{reputationId:rep.id,amount:5}]:[]};
+   extra={ability:ability?.name,item:item?.name,reputation:rep?.name,mount:mount?.name,pet:pet?.name,...(a==='random'?{randomAbility:{seed:Math.floor(rnd()*4294967296),style:mobStyle,level}}:{})};
   }else if(mode==='mounts'){
    const template=definitions(sim,'mounts').find(m=>m.tier===1);
    // No visual fields overwritten: createMount supplies the stock body.
@@ -152,7 +163,7 @@ export function generateData(sim,mode,opt){
    extra={giver:{kind:giver.kind,id:giver.id},giverName:giver.name,targetName,targetProof,item:item?.name,title:title?.text,reputation:rep?.name};
   }else if(mode==='reputations'){
    const title=selected(sim,'titles',a),mount=selected(sim,'mounts',b);if(title)requireUnlock(sim,'titles');if(mount)requireUnlock(sim,'stables');
-   name=makeName(noun+' '+stem.toLowerCase()+'ых');
+   name=makeName(noun+' '+({Северный:'Севера',Сумеречный:'Сумерек',Пепельный:'Пепла',Рунный:'Рун',Дозорный:'Дозора',Лунный:'Луны',Медный:'Меди',Янтарный:'Янтаря',Тихий:'Тишины',Грозовой:'Грозы',Дальний:'Рубежей',Ветреный:'Ветра'}[stem]));
    patch={name,titleRewards:title?{revered:title.id}:{},rankRewards:mount?{exalted:{gold:0,items:[],achievementId:0,mountId:mount.id}}:{}};
    extra={title:title?.text,mount:mount?.name};
   }else if(mode==='achievements'){
@@ -178,5 +189,5 @@ export function generateData(sim,mode,opt){
   }else throw Error('Неизвестный генератор: '+mode);
   out.push({key:mode+'-'+i,name,patch,extra});
  }
- return out;
+ return out.slice(Math.max(0,Number(opt.skip)||0)).filter(r=>!opt.skipExisting||!rawDefinitions(sim,mode).some(d=>nameOf(d)===r.name));
 }
