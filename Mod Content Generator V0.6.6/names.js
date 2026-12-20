@@ -1,6 +1,6 @@
-// MMOS's Symbol editor truncates name strings at 40 UTF-16 code units.
- // Other catalogs use a conservative authoring budget, not an asserted engine limit.
-export const nameLimit=catalog=>catalog==='titles'?32:40;
+// Observed in MMOS: symbol names truncate at 40, title text at 24 UTF-16 code units.
+// Other catalogs use a conservative authoring budget, not an asserted engine limit.
+export const nameLimit=catalog=>catalog==='titles'?24:40;
 function hashName(text){
  let h=2166136261;
  for(let i=0;i<text.length;i++)h=Math.imul(h^text.charCodeAt(i),16777619)>>>0;
@@ -10,7 +10,8 @@ function clean(s){return String(s??'').replace(/\s+/g,' ').trim();}
 export function fitName(value,catalog){
  const full=clean(value),limit=nameLimit(catalog);
  if(full.length<=limit)return full;
- const suffix=' · '+hashName(full),budget=limit-suffix.length;
+ // Compact separator preserves both words of short titles within the 24-character budget.
+ const suffix=(catalog==='titles'?' ·':' · ')+hashName(full),budget=limit-suffix.length;
  // Keep the readable label and hash the full original, including every seed/index.
  // A code-point loop also avoids splitting surrogate pairs.
  const label=full.split(' · ')[0].replace(/\(/g,'— ').replace(/\)/g,'').replace(/\s+/g,' ').trim();

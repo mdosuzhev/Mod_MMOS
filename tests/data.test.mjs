@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.6.5/data.js';
-import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../Mod Content Generator V0.6.5/authoring.js';
-import {recipeRatio} from '../Mod Content Generator V0.6.5/balance.js';
-import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.6.5/batch.js';
-import {fitName} from '../Mod Content Generator V0.6.5/names.js';
+import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.6.6/data.js';
+import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../Mod Content Generator V0.6.6/authoring.js';
+import {recipeRatio} from '../Mod Content Generator V0.6.6/balance.js';
+import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.6.6/batch.js';
+import {fitName} from '../Mod Content Generator V0.6.6/names.js';
 function fixture(){
  const sim={unlocks:{},classes:{defs:[{id:1,name:'Танк',armorType:'heavy',availableRoles:['tank'],armamentTypes:['sword']}],weaponTypes:[{key:'sword',mainHand:true,defaultHands:1,offHand:'dualWield',defaultStyle:'melee'}]},abilities:{defs:[{id:2,name:'Коготь',wielder:'mob'},{id:3,name:'Удар',wielder:'player'}]},items:{defs:[{id:4,name:'Руда',kind:'material'},{id:5,name:'Зелье',kind:'consumable'}]},mobDefs:{defs:[{id:6,name:'Волк'}]},mounts:{defs:[{id:7,name:'Лошадь',tier:1,speed:1.3}]},petDefs:{defs:[]},quests:{defs:[]},reputations:{defs:[{id:8,name:'Гильдия'}]},achievements:{defs:[]},titles:{defs:[{id:9,text:'Славный'}]},professions:{defs:[{id:10,name:'Алхимия',recipes:[{id:11,name:'Зелье',requiredLevel:1,outputItemId:5}],gatherables:[]}]},gearSets:{defs:[]},symbols:{defs:[]},races:{defs:[]},settlements:[{id:12,kind:'city',name:'Столица',features:['questGiver']},{id:13,kind:'town',name:'Деревня',features:[]}],npcs:[],mobSpawners:[{id:14,mobDefId:6,x:10,y:15,minLevel:1,maxLevel:5,maxMobs:3}]};
  const game={};let counter=100;let writes=0;
@@ -13,7 +13,7 @@ function fixture(){
  const apiMap={items:'Item',mobs:'MobDef',mounts:'Mount',pets:'PetDef',quests:'Quest',reputations:'Reputation',achievements:'Achievement',titles:'Title',professions:'Profession',gearSets:'GearSet',symbols:'Symbol',classes:'Class',abilities:'Ability',races:'Race'};
  function capPatch(cat,p){
   if(!p||typeof p!=='object')return p;
-  return {...p,...(typeof p.name==='string'?{name:p.name.trim().slice(0,40)}:{}),...(cat==='titles'&&typeof p.text==='string'?{text:p.text.trim().slice(0,32)}:{})};
+  return {...p,...(typeof p.name==='string'?{name:p.name.trim().slice(0,40)}:{}),...(cat==='titles'&&typeof p.text==='string'?{text:p.text.trim().slice(0,24)}:{})};
  }
  for(const [cat,suffix] of Object.entries(apiMap)){
   game['create'+suffix]=(p)=>{writes++;const id=counter++;sim[catalogMap[cat]].defs.push({id,...(cat==='professions'?{recipes:[],gatherables:[]}:cat==='quests'?{givers:[]}:{}),...(p&&typeof p==='object'?structuredClone(capPatch(cat,p)): {})});return id;};
@@ -325,7 +325,7 @@ test('name shortening preserves distinction beyond the game cap and stays determ
  const prefix='Знак: Очень длинное одинаковое начало имени · ';
  const a=fitName(prefix+'seed-123-1','symbols'),b=fitName(prefix+'seed-123-2','symbols');
  assert.notEqual(a,b);assert.ok(a.length<=40&&b.length<=40);assert.equal(fitName(a,'symbols'),a);
- assert.ok(fitName('Очень длинный титул с уникальным названием · 123','titles').length<=32);
+ assert.ok(fitName('Очень длинный титул с уникальным названием · 123','titles').length<=24);
  const emoji=fitName('😀'.repeat(50)+' unique','symbols');assert.ok(emoji.length<=40&&!/[\uD800-\uDBFF]$/.test(emoji));
 });
 test('maximum class generation: names fit and are unique per catalog, prefix stable when count grows',()=>{
@@ -341,10 +341,52 @@ test('long class name in a level bundle: nested gear, gathering and recipes pass
  const {sim,mmos}=fixture();sim.classes.defs[0].name='Страж древнейшего рубежа северных земель и дальних долин · 123456z';
  const opt={level:1,levelMax:5,seed:4294967295},build=()=>levelRows(sim,opt),rows=build();
  for(const r of rows){
-  assert.ok(r.name.length<=(r.catalog==='titles'?32:40));
+  assert.ok(r.name.length<=(r.catalog==='titles'?24:40));
   for(const p of r.extra.pieces||[])assert.ok(p.name.length<=40);
   if(r.extra.gather)assert.ok(r.extra.gather.name.length<=40);
   for(const recipe of r.extra.recipes||[])assert.ok(recipe.name.length<=40);
  }
  const result=commitDataPlan(mmos,prepareBatchPlan(mmos,rows,build));assert.equal(result.gearSets.length,2);assert.ok(result.items.length>5);
+});
+
+test('reported tier 1–5 seed gsn5v0: 25 rows import with exact 24-character title cap',()=>{
+ const {sim,mmos}=fixture();
+ sim.classes.defs=[{id:8,name:'Следопыт Сумерек · 1-2-v6a1-1',armorType:'light',attackStyle:'ranged',armamentTypes:['bow','crossbow'],availableRoles:['damage'],dualWield:false}];
+ sim.classes.weaponTypes.push({key:'bow',mainHand:true,defaultHands:2,defaultStyle:'ranged',offHand:'no'},{key:'crossbow',mainHand:true,defaultHands:2,defaultStyle:'ranged',offHand:'no'});
+ sim.abilities.defs=[];sim.settlements=[];sim.npcs=[];
+ const opt={level:1,levelMax:5,seed:parseInt('gsn5v0',36),quality:'auto',giver:'none'},build=()=>levelRows(sim,opt),rows=build();
+ assert.equal(rows.length,25);
+ const title=rows.find(r=>r.catalog==='titles');
+ assert.equal(title.name,'Защитник рубежа ·01zir8e');
+ assert.equal(title.patch.text,title.name);assert.equal(title.name.length,24);
+ const result=commitDataPlan(mmos,prepareBatchPlan(mmos,rows,build));
+ const titleId=result.titles[0];
+ assert.equal(sim.titles.defs.find(t=>t.id===titleId).text,title.name);
+ assert.equal(sim.reputations.defs.find(r=>r.id===result.reputations[0]).titleRewards.revered,titleId);
+ assert.equal(sim.achievements.defs.find(a=>a.id===result.achievements[0]).reward.titleId,titleId);
+ assert.equal(result.gearSets.length,2);
+ assert.equal(result.mobs.length,3);assert.equal(result.professions.length,2);assert.equal(result.quests.length,2);
+});
+test('title limit: preserve 24 characters, distinguish full seeds, validate 25-character draft before writes',()=>{
+ const {mmos,writes}=fixture();
+ const exact='Защитник рубежа ·01zir8e';assert.equal(exact.length,24);
+ assert.equal(fitName(exact,'titles'),exact);
+ const raw='Защитник рубежа · 01zir8e';
+ const old=fitName(raw,'titles'),other=fitName(raw+'-1','titles');
+ assert.notEqual(old,other);assert.ok(old.length<=24&&other.length<=24);
+ const bad={catalog:'titles',key:'test-title',name:raw,patch:{text:raw,position:'prefix'},extra:{}};
+ assert.throws(()=>prepareBatchPlan(mmos,[bad],()=>[bad]),/Недопустимая длина имени titles/);
+ assert.equal(writes(),0);
+});
+test('standalone titles remain deterministic and unique across count extensions and seeds',()=>{
+ const {sim,mmos}=fixture();
+ for(const kind of ['mixed','prefix','suffix']){
+  const opt={count:20,seed:parseInt('gsn5v0',36)+(kind==='prefix'?1:kind==='suffix'?2:0),kind};
+  const rows=generateData(sim,'titles',opt),smaller=generateData(sim,'titles',{...opt,count:5});
+  assert.deepEqual(rows.slice(0,5),smaller);
+  assert.ok(rows.every(r=>r.name.length<=24&&r.name===r.patch.text));
+  assert.equal(new Set(rows.map(r=>r.name)).size,rows.length);
+  const result=commitDataPlan(mmos,prepareDataPlan(mmos,'titles',rows,opt));
+  assert.equal(result.titles.length,20);
+ }
 });
