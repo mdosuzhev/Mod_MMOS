@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.6.2/data.js';
-import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../Mod Content Generator V0.6.2/authoring.js';
-import {recipeRatio} from '../Mod Content Generator V0.6.2/balance.js';
-import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.6.2/batch.js';
+import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.6.3/data.js';
+import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../Mod Content Generator V0.6.3/authoring.js';
+import {recipeRatio} from '../Mod Content Generator V0.6.3/balance.js';
+import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.6.3/batch.js';
 function fixture(){
  const sim={unlocks:{},classes:{defs:[{id:1,name:'Танк',armorType:'heavy',availableRoles:['tank'],armamentTypes:['sword']}],weaponTypes:[{key:'sword',mainHand:true,defaultHands:1,offHand:'dualWield',defaultStyle:'melee'}]},abilities:{defs:[{id:2,name:'Коготь',wielder:'mob'},{id:3,name:'Удар',wielder:'player'}]},items:{defs:[{id:4,name:'Руда',kind:'material'},{id:5,name:'Зелье',kind:'consumable'}]},mobDefs:{defs:[{id:6,name:'Волк'}]},mounts:{defs:[{id:7,name:'Лошадь',tier:1,speed:1.3}]},petDefs:{defs:[]},quests:{defs:[]},reputations:{defs:[{id:8,name:'Гильдия'}]},achievements:{defs:[]},titles:{defs:[{id:9,text:'Славный'}]},professions:{defs:[{id:10,name:'Алхимия',recipes:[{id:11,name:'Зелье',requiredLevel:1,outputItemId:5}],gatherables:[]}]},gearSets:{defs:[]},symbols:{defs:[]},races:{defs:[]},settlements:[{id:12,kind:'city',name:'Столица',features:['questGiver']},{id:13,kind:'town',name:'Деревня',features:[]}],npcs:[],mobSpawners:[{id:14,mobDefId:6,x:10,y:15,minLevel:1,maxLevel:5,maxMobs:3}]};
  const game={};let counter=100;let writes=0;
@@ -21,6 +21,9 @@ function fixture(){
  const createSymbol=game.createSymbol,updateSymbol=game.updateSymbol;
  game.createSymbol=p=>createSymbol({...p,prims:clampPrims(p.prims)});
  game.updateSymbol=(id,p)=>updateSymbol(id,{...p,prims:clampPrims(p.prims)});
+ // Native Ability editor clamps the inactive chain and terrain parameters even for direct attacks.
+ const updateAbility=game.updateAbility;
+ game.updateAbility=(id,p)=>updateAbility(id,{...p,chainTargets:Math.max(2,p.chainTargets??2),chainRange:Math.max(1,p.chainRange??1),terrainDuration:Math.max(1,p.terrainDuration??1),terrainAnchor:p.terrainAnchor??'target'});
  sim.classes.subclasses=[];
  game.createSubclass=parent=>{writes++;const id=counter++;sim.classes.subclasses.push({id,classId:parent,released:false});return id;};
  game.updateSubclass=(id,p)=>{writes++;Object.assign(sim.classes.subclasses.find(d=>d.id===id),structuredClone(p));};
@@ -226,4 +229,23 @@ test('reported seed: four classes now survive symbol geometry clamp and can seed
  assert.equal(result.classes.length,4);assert.equal(result.symbols.length,4);
  assert.ok(sim.symbols.defs.every(s=>s.prims.every(p=>p.pts?p.pts.every(x=>Number.isInteger(x)&&x>=0&&x<=24):[p.x,p.y,p.r].every(x=>Number.isInteger(x)&&x>=0&&x<=24))));
  assert.equal(levelRows(sim,{level:1,levelMax:5,seed:1}).filter(r=>r.catalog==='gearSets').length,8);
+});
+
+test('reported berserker and subclass survive native ability minimums; direct attack remains direct',()=>{
+ const {sim,mmos}=fixture();sim.classes.defs=[];sim.abilities.defs=[];
+ const opt={mode:'classes',count:1,seed:parseInt('gsn5v0',36),subclasses:1,dualMode:'auto',autoAbilities:true};
+ const build=()=>nativeRows(sim,'classes',opt),rows=build();
+ assert.equal(rows.length,8);
+ assert.ok(rows.filter(r=>r.catalog==='abilities').every(r=>!('chainTargets' in r.patch)&&!('chainRange' in r.patch)&&!('terrainDuration' in r.patch)&&r.patch.delivery==='direct'));
+ const result=commitDataPlan(mmos,prepareBatchPlan(mmos,rows,build));
+ assert.equal(result.classes.length,1);assert.equal(result.subclasses.length,1);assert.equal(result.abilities.length,4);
+ for(const a of sim.abilities.defs){assert.equal(a.delivery,'direct');assert.equal(a.chainTargets,2);assert.equal(a.chainRange,1);assert.equal(a.terrainDuration,1);}
+ const strike=sim.abilities.defs.find(a=>a.name.startsWith('Рассекающий удар'));assert.equal(strike.effects[0].amount,12);assert.equal(strike.range,2);assert.deepEqual(strike.classIds,result.classes);
+});
+test('meaningful ability changes still abort and rollback',()=>{
+ const {sim,mmos}=fixture(),opt={mode:'abilities',count:1,seed:4,wielder:'player',style:'melee',role:'damage',minLevel:1,maxLevel:1,classId:1};
+ const build=()=>nativeRows(sim,'abilities',opt),old=structuredClone(sim),update=mmos.game.updateAbility;
+ mmos.game.updateAbility=(id,p)=>update(id,{...p,delivery:'chain'});
+ assert.throws(()=>commitDataPlan(mmos,prepareBatchPlan(mmos,build(),build)),/delivery/);
+ assert.deepEqual(sim,old);
 });
