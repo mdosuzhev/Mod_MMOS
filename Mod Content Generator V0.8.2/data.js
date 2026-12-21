@@ -1,3 +1,4 @@
+import {requireResearch, researchLabel} from './research.js';
 import {chooseGearQuality,draftGearEffects,draftSetBonuses} from './balance.js';
 import {mobConcept,mobLook,materialName} from './appearance.js';
 import {normalizeRowNames,createNameAllocator,cleanName} from './names.js';
@@ -72,8 +73,7 @@ export function dataControls(sim,mode,opt){
  }
 }
 export function defaultKind(mode){return {items:'mixed',professions:'gather',quests:'auto',achievements:'mobKills',titles:'mixed',symbols:'mixed'}[mode]||'default';}
-const unlockBy={items:'items',gearSets:'gear',pets:'pets',mounts:'stables',professions:'professions',quests:'quests',reputations:'reputations',achievements:'achievements',titles:'titles'};
-function requireUnlock(sim,flag){if(flag&&sim.unlocks?.[flag]===false)throw Error('В текущем мире не открыта возможность: '+flag+'. Откройте её штатным способом.');}
+function requireUnlock(sim,flag){if(flag&&sim.unlocks?.[flag]===false)throw Error('В текущем мире не открыта возможность: '+researchLabel(flag)+'. Откройте её штатным способом.');}
 const stems=['Севера','Сумерек','Пепла','Рун','Дозора','Луны','Меди','Янтаря','Тишины','Грозы','Рубежей','Ветра'];
 const nouns={mobs:['разведчик','страж','скиталец','ловчий','налётчик'],mounts:['скакун','путник','верховой зверь','рысак'],pets:['спутник','хранитель','союзник','дозорный'],reputations:['Круг','Орден','Союз','Братство'],professions:['Промысел','Искусство','Школа','Ремесло'],titles:['Хранитель','Странник','Следопыт','Защитник','Искатель'],gearSets:['Рубеж','Дозор','Заря','Предел']};
 export function gearLabel(p){
@@ -94,7 +94,7 @@ export function gearDraft(sim,roleClass,ability,level,i,rnd,slotWanted,rarity){
  return {kind:'gear',slot,quality,minLevel:level,stackSize:1,healAmount:0,vendorPriceAuto:true,vendorSellable:true,effects,classIds:roleClass?[roleClass.id]:null,...(weapon?{armamentType:weapon.key,twoHanded:weapon.defaultHands===2,...(weapon.defaultHands===1&&weapon.offHand!=='no'?{eitherHand:true}:{})}:{armorType:armor}),...(ability?{abilityIds:[ability.id]}:{})};
 }
 export function generateData(sim,mode,opt){
- requireUnlock(sim,unlockBy[mode]);
+ requireResearch(sim,mode,opt);
  const count=bound(opt.count,1,mode==='gearSets'?6:20,4),baseLevel=bound(opt.level,1,60,1),levelMax=['items','gearSets','professions'].includes(mode)?Math.max(baseLevel,bound(opt.levelMax,1,60,baseLevel)):baseLevel;
  let s=Number(opt.seed)>>>0;
  const rnd=()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};
@@ -155,7 +155,7 @@ export function generateData(sim,mode,opt){
    const giver=needs(locationByToken(giverList(sim),a),'Выберите существующего выдающего задания (город с функцией заданий или NPC).');
    let objective,description,targetName,targetProof,questKind=kind,targetToken=b;
    if(kind==='auto'){
-    const candidates=[...visitList(sim).filter(g=>g.id!==giver.id||g.kind!==giver.kind).map(g=>({kind:'visit',token:g.kind+':'+g.id})),...campList(sim).filter(g=>level>=g.level-5&&level<=g.maxLevel+5).map(g=>({kind:'kill',token:String(g.id)})),...professionSources(sim).map(g=>({kind:'profession',token:g.activity+':'+g.id}))];
+    const candidates=[...visitList(sim).filter(g=>g.id!==giver.id||g.kind!==giver.kind).map(g=>({kind:'visit',token:g.kind+':'+g.id})),...campList(sim).filter(g=>level>=g.level-5&&level<=g.maxLevel+5).map(g=>({kind:'kill',token:String(g.id)})),...(sim.unlocks?.professions===false?[]:professionSources(sim).map(g=>({kind:'profession',token:g.activity+':'+g.id})))];
     if(!candidates.length)throw Error('В текущем мире нет доступных целей для задания.');
     const target=candidates[Math.floor(rnd()*candidates.length)];questKind=target.kind;targetToken=target.token;
    }

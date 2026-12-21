@@ -1,3 +1,4 @@
+import {requireResearch} from './research.js';
 import {draftSetBonuses,qualityDropChance} from './balance.js';
 import {mobConcept,mobLook,thematicColor} from './appearance.js';
 import {normalizeRowNames,nameTheme,nameLimit} from './names.js';
@@ -67,6 +68,7 @@ function availableWeapons(sim,style,dual){
  return activeWeapons(sim).filter(w=>w.mainHand&&!w.guard&&w.defaultStyle===style&&(!dual||w.defaultHands===1&&w.offHand!=='no'));
 }
 export function nativeRows(sim,mode,opt){
+ requireResearch(sim,mode,opt);
  const rows=[],seed=opt.seed,skip=opt.skip||0;
  const parent=opt.classId==null?null:get(sim,'classes',opt.classId);
  if(opt.classId!=null&&!parent)throw Error('Класс отключён или удалён.');
@@ -122,11 +124,10 @@ export function previousCount(history,opt){
  return high;
 }
 export function levelRows(sim,opt){
+ requireResearch(sim,'levelPack',opt);
  const low=Math.max(1,Math.min(60,Number(opt.level)||1)),high=Math.max(low,Math.min(60,Number(opt.levelMax)||low)),seed=Number(opt.seed)>>>0;
  const classes=definitions(sim,'classes');
  if(!classes.length)throw Error('Сначала создайте хотя бы один класс во вкладке «Классы»: сгенерируйте, проверьте и подтвердите создание. Выпуск класса не требуется. Пакеты уровней покрывают существующие активные классы.');
- const keys=['items','gear','professions','quests','reputations','achievements','titles','mobAbilities'];
- for(const key of keys)if(sim.unlocks?.[key]===false)throw Error('Для пакета уровней нужна открытая возможность: '+key);
  const rows=[],tag='ур. '+low+'–'+high+' · '+seed.toString(36);
  const name=n=>n;
  const put=(catalog,key,n,patch,extra={})=>{const nm=name(n);rows.push(row(catalog,key,nm,{...patch,...(catalog==='titles'?{text:nm}:{name:nm})},extra));return ref(key);};

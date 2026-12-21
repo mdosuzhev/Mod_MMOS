@@ -1,3 +1,4 @@
+import {requireResearch} from './research.js';
 // Spatial generation is deterministic and uses only operator APIs for writes.
 // Terrain codes are stable SDK values from sim/nav/grid.d.ts.
 import {definitions} from './data.js';
@@ -34,11 +35,6 @@ export function spatialOptions(mmos,input){
  const kind=['zone','dungeon','raid','arena'].includes(input.kind)?input.kind:'zone';
  const low=int(input.level,1,cap,1),high=int(input.levelMax,low,cap,Math.min(cap,low+4));
  return {kind,seed:Number(input.seed)>>>0,count:int(input.count,1,kind==='zone'?4:3,1),level:low,levelMax:high,zoneSize:int(input.zoneSize,12,60,24),pvp:!!input.pvp};
-}
-function requireUnlock(sim,kind,pvp){
- const key={dungeon:'dungeons',raid:'raids',arena:'arenas'}[kind];
- if(key&&sim.unlocks?.[key]===false)fail('Сначала откройте исследование '+key+' в MMOS.');
- if(pvp&&sim.unlocks?.pvp===false)fail('PvP в мире ещё не открыто.');
 }
 function activeLoot(sim,lo,hi){
  return definitions(sim,'items').filter(i=>i.kind==='gear'&&!i.shopToken&&!i.difficultyTier&&i.minLevel>=lo&&i.minLevel<=hi);
@@ -173,7 +169,7 @@ export function validateBlueprint(row){
 }
 export function buildSpatialDraft(mmos,input){
  const opt=spatialOptions(mmos,input),sim=mmos.state.sim;
- requireUnlock(sim,opt.kind,opt.kind==='zone'&&opt.pvp);
+ requireResearch(sim,opt.kind,opt);
  if(opt.kind==='zone')return{opt,rows:planZones(mmos,opt)};
  const rand=rng(opt.seed),mobs=suitableMobs(sim,opt.level,opt.levelMax),loot=activeLoot(sim,opt.level,opt.levelMax);
  if(opt.kind!=='arena'&&(!mobs.length||!loot.some(i=>i.minLevel<=Math.min(opt.levelMax,opt.level+3))))fail('Нужны активные мобы и экипировка выбранного диапазона. Сначала создайте пакет уровней.');

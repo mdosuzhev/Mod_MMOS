@@ -1,3 +1,4 @@
+import {requireResearch} from './research.js';
 import {prepareAppearance} from './appearance.js';
 import {nameLimit,cleanName} from './names.js';
 // Public operator editor verbs for catalogs whose portable schemas are not in the SDK,
@@ -170,6 +171,7 @@ export function repairableGear(sim,low=1,high=60){
  return definitions(sim,'items').filter(i=>i.kind==='gear'&&!i.shopToken&&!i.difficultyTier&&!i.scalesWithLevel&&i.effects?.length&&Number(i.minLevel||1)>=low&&Number(i.minLevel||1)<=high);
 }
 export function prepareGearRepair(mmos,ids,installCurve=false){
+ requireResearch(mmos.state.sim,'balance');
  const oldCurve=readGearCurve(mmos),items=repairableGear(mmos.state.sim,1,10000),selected=[...new Set(ids)].sort((a,b)=>a-b);
  if(!selected.length&&!installCurve)fail('Выберите предметы или установку кривой.');
  if(installCurve&&(oldCurve===null||typeof mmos.game.setGearCurve!=='function'))fail('API не позволяет безопасно прочитать и заменить кривую мира.');
@@ -184,6 +186,7 @@ export function prepareGearRepair(mmos,ids,installCurve=false){
  return {ids:selected,installCurve,oldCurve,curve,entries,signature:fingerprint([oldCurve,curve,entries])};
 }
 export function commitGearRepair(mmos,plan){
+ requireResearch(mmos.state.sim,'balance');
  const fresh=prepareGearRepair(mmos,plan.ids,plan.installCurve);
  if(fresh.signature!==plan.signature)fail('План балансировки устарел. Повторите проверку.');
  const changed=[],notes=[];let curveChanged=false;

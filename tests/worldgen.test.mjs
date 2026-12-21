@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildSpatialDraft,prepareSpatial,commitSpatial,validateBlueprint} from '../Mod Content Generator V0.8.1/worldgen.js';
+import {buildSpatialDraft,prepareSpatial,commitSpatial,validateBlueprint} from '../Mod Content Generator V0.8.2/worldgen.js';
 function fixture({wireItem='item',wireTag=null,exemplar=false}={}){
  const sim={stats:{worldW:100,worldH:100,maxLevel:60},unlocks:{dungeons:true,raids:true,arenas:true,pvp:true},zones:[],grid:{width:100,height:140,isWalkable:(x,y)=>x>=0&&y>=0&&x<100&&y<100,terrainAt:()=>1},mobDefs:{defs:[{id:7,name:'Волк',dropTable:[{itemId:40,chance:10}]},{id:8,name:'Голем',dropTable:[]}]},items:{defs:[{id:40,name:'Лук Пепла',kind:'gear',minLevel:2,quality:1},{id:41,name:'Меч Дозора',kind:'gear',minLevel:4,quality:2},{id:42,name:'Руда',kind:'gatherable',quality:0},{id:43,name:'Хвост',kind:'gear',minLevel:30}]},professions:{defs:[{id:3,name:'Горное дело',gatherables:[{id:5,itemId:42,name:'Руда',requiredLevel:2}]}]},instances:[],pvpMaps:{defs:[]},settlements:[],npcs:[],mobSpawners:[],gatherNodes:[]};
  const game={};let writes=0,zoneId=0,pvpId=100;
@@ -81,7 +81,7 @@ test('requires level-matched active definitions; supports clean-world arena and 
  assert.throws(()=>buildSpatialDraft(mmos,{...opts,kind:'raid'}),/активные мобы/);
  const d=buildSpatialDraft(mmos,{...opts,kind:'arena',count:1});
  const r=structuredClone(d.rows[0]);r.blueprint.ground.fill(8);assert.throws(()=>validateBlueprint(r),/вход/);
- sim.unlocks.arenas=false;assert.throws(()=>buildSpatialDraft(mmos,{...opts,kind:'arena'}),/исследование/);
+ sim.unlocks.arenas=false;assert.throws(()=>buildSpatialDraft(mmos,{...opts,kind:'arena'}),/Не открыты исследования: Арены/);
 });
 
 test('regression 0.8.0: native rejects missing portable drops, including empty drops; generated dungeon preserves exact item refs and quantities',()=>{
@@ -118,4 +118,10 @@ test('rejects native changes to loot quantities or loss of the boss reward',()=>
   mmos.game.planContentPackImport=(raw,o)=>{const p=original(raw,o);const boss=p.plan?.instanceTemplates[0]?.template.blueprint.spawners.find(s=>s.isBoss);if(boss){if(mode==='qty')boss.dropTable[0].qtyMax=2;else boss.dropTable=[];}return p;};
   assert.throws(()=>prepareSpatial(mmos,draft),/Формат принят, но игра изменила/);assert.equal(writes(),0);
  }
+});
+test('spatial research revoked between check and commit prevents any import',()=>{
+ const {mmos,sim,writes}=fixture(),p=prepareSpatial(mmos,buildSpatialDraft(mmos,{...opts,kind:'arena',count:1}));
+ sim.unlocks.arenas=false;
+ assert.throws(()=>commitSpatial(mmos,p),/Не открыты исследования: Арены/);
+ assert.equal(writes(),0);
 });
