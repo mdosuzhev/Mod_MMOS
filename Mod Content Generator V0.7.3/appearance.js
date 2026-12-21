@@ -61,8 +61,37 @@ export function thematicColor(name,body){
  const theme=String(name||'').trim().split(/\s+/u).slice(1).join(' ').toLowerCase()||String(name||'').toLowerCase();
  return colors[hashName(group+'|'+theme)%colors.length];
 }
+// Relative to the engine's own default MobDef.size, not a guessed absolute unit.
+// A small deterministic spread keeps the same species recognisable.
+const bodySizes={bat:.55,hedgehog:.55,frog:.60,rabbit:.60,shroom:.65,spider:.70,imp:.72,owl:.75,hawk:.78,fox:.82,snake:.82,scorpion:.84,crab:.85,whelp:.86,cat:.95,wolf:1,boar:1.10,turtle:1.10,air:1.05,water:1.12,fire:1.12,fiend:1.30,bear:1.48,earth:1.55};
+export function mobSizeScale(name,body){
+ const n=String(name||'').toLowerCase();
+ const modifier=/гигант|исполин|огромн|великан/u.test(n)?1.15:/маленьк|карликов|дет[её]ныш/u.test(n)?.85:1;
+ const variation=.95+(hashName(n+'|'+body+'|size')%11)/100;
+ return Math.round(Math.max(.45,Math.min(1.80,(bodySizes[body]||1)*modifier*variation))*100)/100;
+}
 export function mobLook(p){
  return {...p,color:thematicColor(p.name,p.body)};
+}
+export const itemFxLabels={ember:'Угли',frost:'Иней',arcane:'Тайная магия',venom:'Яд',radiant:'Сияние',storm:'Гроза'};
+const fxRules=[
+ ['frost',/ледян|зимн|снеж|снег|мороз|стуж|ине[йя]|север/u],
+ ['ember',/огн|огня|пламен|жар|искр|пеп|угл/u],
+ ['venom',/яд|токс|отрав|змеин|болот/u],
+ ['storm',/гроз|бур[ия]|вихр|ветр|молни|гром/u],
+ ['radiant',/свет|рассвет|зар[ия]|солн|свят|золот/u],
+ ['arcane',/рун|магич|аркан|лун|тен[ьи]|сумер|мрак/u]
+];
+const paletteFx={frost:'frost',fire:'ember',forest:'venom',storm:'storm',water:'frost',night:'arcane',stone:'arcane',silver:'radiant',copper:'ember',gold:'radiant',red:'ember',light:'radiant',arcane:'arcane',earth:'arcane',neutral:'arcane'};
+const fxPalette={ember:'fire',frost:'frost',arcane:'arcane',venom:'forest',radiant:'light',storm:'storm'};
+export function weaponFx(p){
+ if(p.kind!=='gear'||!['weapon','offhand'].includes(p.slot)||![3,4].includes(Number(p.quality)))return null;
+ const n=String(p.name||'').toLowerCase(),words=n.split(/\s+/u);
+ let kind=null;
+ // Explicit elemental words win over mundane material/colour words.
+ for(const word of words){const found=fxRules.find(([,re])=>re.test(word));if(found){kind=found[0];break;}}
+ kind=kind||paletteFx[paletteForName(p.name)]||'arcane';
+ return {kind,color:palettes[fxPalette[kind]][hashName(kind+'|'+n)%4],intensity:Number(p.quality)>=4?1:.7};
 }
 export function materialFamily(name){
  const n=String(name||'').toLowerCase();
@@ -129,7 +158,7 @@ function gatherModel(mmos,name){
  return candidates.length?candidates[hashName(name)%candidates.length].id:null;
 }
 export function prepareAppearance(mmos,rows,activeItems){
- const cache=new Map(),notes=[],stats={planned:0,defaults:0,mobs:0};
+ const cache=new Map(),notes=[],stats={planned:0,defaults:0,mobs:0,fx:0};
  const lookFor=(p,resource=false)=>{
   const desired=thematicColor(p.name),key=JSON.stringify([p.kind,p.slot,p.armorType,p.armamentType,!!p.twoHanded,p.quality,Math.floor((p.minLevel||1)/10),p.kind==='material'?materialFamily(p.name):null]);
   let candidates=cache.get(key);
@@ -148,11 +177,12 @@ export function prepareAppearance(mmos,rows,activeItems){
   // automatically generated item prop with an unrelated prop.
   const tintable=candidates.filter(m=>m.tintKnown),pool=tintable.length?tintable:candidates;
   const choice=!resource&&pool.length?pool[hashName(p.name+'|'+key)%pool.length]:null;
+  const fx=weaponFx(p);if(fx)stats.fx++;
   stats.planned++;if(!choice)stats.defaults++;
-  return {...(choice?{model:choice.model}:{}),color:desired,palette:paletteForName(p.name)};
+  return {...(choice?{model:choice.model}:{}),color:desired,palette:paletteForName(p.name),...(p.kind==='gear'?{fx}:{})};
  };
  const configured=rows.map(r=>{
-  if(r.catalog==='mobs'){stats.mobs++;return r;}
+  if(r.catalog==='mobs'){stats.mobs++;return {...r,extra:{...r.extra,sizeScale:mobSizeScale(r.name,r.patch.body)}};}
   const extra={...r.extra};
   if(r.catalog==='items')extra.itemLook=lookFor(r.patch);
   if(extra.pieces)extra.pieceLooks=extra.pieces.map(p=>lookFor(p));
@@ -163,7 +193,8 @@ export function prepareAppearance(mmos,rows,activeItems){
   }
   return {...r,extra};
  });
- if(stats.mobs)notes.push('Мобы: '+stats.mobs+' — выбраны тела существ и цвета по названиям.');
+ if(stats.mobs)notes.push('Мобы: '+stats.mobs+' — тело, цвет и относительный размер выбраны по названию и виду.');
  if(stats.planned)notes.push('Предметы: '+stats.planned+' — тематические цвета; '+(stats.planned-stats.defaults)+' с подобранными моделями, '+stats.defaults+' со штатной моделью, если подходящий вариант не подтверждён.');
+ if(stats.fx)notes.push('Косметические эффекты: '+stats.fx+' эпических/легендарных предметов для рук (не влияют на урон).');
  return {rows:configured,notes};
 }

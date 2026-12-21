@@ -1,3 +1,4 @@
+import {draftSetBonuses,qualityDropChance} from './balance.js';
 import {mobConcept,mobLook,thematicColor} from './appearance.js';
 import {normalizeRowNames,nameTheme,nameLimit} from './names.js';
 import {definitions,rawDefinitions,gearDraft,gearLabel,activeWeapons,giverList,symbolPrims24,worldNameAllocator} from './data.js';
@@ -139,7 +140,7 @@ export function levelRows(sim,opt){
  const pet=sim.unlocks?.pets===false?null:put('pets','pet','Рунный спутник',{category:'combat',attackStyle:'melee',attackRange:2,hpBase:20+high*3,dpsBase:2+Math.floor(high/3),tanky:false,abilityIds:[],abilityLevels:[],price:high*8+10,minLevel:high,quality:1});
  const resource=put('professions','gather','Сбор ресурсов',{maxLevel:60,learnCost:10+low,xpBase:10,xpPerLevel:5,xpOverrides:{}},{gather:{name:name('Рунная руда'),requiredLevel:low,gatherSeconds:3+Math.ceil(low/10),respawnSeconds:15+low,xpReward:3+Math.ceil(low/3),yield:1,vendorSellable:true,vendorPrice:Math.max(1,Math.round(low*1.5))},gatherKey:'source',resourceKey:'resource'});
  const recipes=[{name:name('Приготовление зелья'),inputs:[{itemId:ref('resource'),qty:2}],outputItemId:potion,outputQty:1,requiredLevel:low,craftSeconds:6,xpReward:5+low},{name:name('Приготовление зелья энергии'),inputs:[{itemId:ref('resource'),qty:3}],outputItemId:mana,outputQty:1,requiredLevel:high,craftSeconds:7,xpReward:5+high}];
- const gearKeys=[];
+ const gearKeys=[],gearQualities=new Map();
  for(const cls of classes){
   const skill=generateStandaloneAbilities(1,Math.floor(rnd()*4294967296),{wielder:'player',style:cls.attackStyle||'melee',role:cls.availableRoles?.[0]||'damage',ownerId:cls.id,minLevel:low,maxLevel:high,label:name(cls.name)})[0];
   const skillKey='class-skill-'+cls.id,skillIcon=addSymbol(rows,skillKey+'-symbol',skill.name,seed);
@@ -147,15 +148,16 @@ export function levelRows(sim,opt){
   const variants=[{cls,label:cls.name,sub:null},...definitions(sim,'subclasses').filter(s=>s.classId===cls.id&&(s.armorType&&s.armorType!==cls.armorType||s.armamentTypes&&String(s.armamentTypes)!==String(cls.armamentTypes)||s.dualWield!=null&&s.dualWield!==cls.dualWield)).map(s=>({cls:{...cls,...Object.fromEntries(['armorType','armamentTypes','dualWield'].filter(k=>s[k]!=null).map(k=>[k,s[k]]))},label:s.name,sub:s}))];
   for(const v of variants)for(const level of levels){
    const k='set-'+cls.id+'-'+(v.sub?.id??'base')+'-'+level,theme=nameTheme(seed,tag+'|'+k),n='Комплект '+theme;
-   const weapon=gearDraft(sim,v.cls,null,level,0,rnd,'weapon',opt.quality);
-   const pieces=['head','armor','weapon'].map((slot,i)=>{const piece=slot==='weapon'?weapon:gearDraft(sim,v.cls,null,level,i,rnd,slot,opt.quality);return {...piece,name:gearLabel(piece)+' '+theme};});
-   if(!weapon.twoHanded){const off=activeWeapons(sim).find(w=>v.cls.armamentTypes?.includes(w.key)&&w.defaultHands===1&&w.offHand!=='no'&&(w.guard||v.cls.dualWield||w.offHand==='free'));if(off){const p=gearDraft(sim,v.cls,null,level,3,rnd,'offhand',opt.quality);delete p.eitherHand;pieces.push({...p,name:gearLabel(p)+' '+theme});}}
+   const setQuality=opt.quality==null||opt.quality==='auto'?(level>=20?2:level>=8?1:0):opt.quality;
+   const weapon=gearDraft(sim,{...v.cls,...(v.sub?.role?{availableRoles:[v.sub.role]}:{})},null,level,0,rnd,'weapon',setQuality);
+   const pieces=['head','armor','weapon'].map((slot,i)=>{const piece=slot==='weapon'?weapon:gearDraft(sim,v.sub?.role?{...v.cls,availableRoles:[v.sub.role]}:v.cls,null,level,i,rnd,slot,weapon.quality);return {...piece,name:gearLabel(piece)+' '+theme};});
+   if(!weapon.twoHanded){const off=activeWeapons(sim).find(w=>v.cls.armamentTypes?.includes(w.key)&&w.defaultHands===1&&w.offHand!=='no'&&(w.guard||v.cls.dualWield||w.offHand==='free'));if(off){const p=gearDraft(sim,v.sub?.role?{...v.cls,availableRoles:[v.sub.role]}:v.cls,null,level,3,rnd,'offhand',weapon.quality);delete p.eitherHand;pieces.push({...p,name:gearLabel(p)+' '+theme});}}
    if(v.sub)for(const p of pieces)p.subclassIds=[v.sub.id];
-   const pieceKeys=pieces.map((p,i)=>k+'-'+i);gearKeys.push(...pieceKeys);
+   const pieceKeys=pieces.map((p,i)=>k+'-'+i);gearKeys.push(...pieceKeys);pieceKeys.forEach((key,i)=>gearQualities.set(key,pieces[i].quality));
    recipes.push({name:pieces[2].name,inputs:[{itemId:ref('resource'),qty:Math.max(2,Math.ceil(level/2))}],outputItemId:ref(pieceKeys[2]),outputQty:1,requiredLevel:level,craftSeconds:5+Math.ceil(level/5),xpReward:5+level});
-   put('gearSets',k,n,{bonus2:{effects:[{stat:'maxHealth',amount:5+level}]},bonus3:{effects:[{stat:'damage',amount:Math.max(1,Math.floor(level/3)+1)}]}},{pieces,pieceKeys});
+   put('gearSets',k,n,draftSetBonuses(level,weapon.quality),{pieces,pieceKeys});
   }
-  const p=gearDraft(sim,cls,null,high,1,rnd,undefined,'1');const k='extra-'+cls.id;put('items',k,gearLabel(p)+' '+nameTheme(seed,tag+'|'+k),p);gearKeys.push(k);
+  const p=gearDraft(sim,cls,null,high,Math.floor(rnd()*3),rnd,undefined,opt.quality);const k='extra-'+cls.id;put('items',k,gearLabel(p)+' '+nameTheme(seed,tag+'|'+k),p);gearKeys.push(k);gearQualities.set(k,p.quality);
  }
  put('professions','craft','Ремесло рубежа',{maxLevel:60,learnCost:10+low,xpBase:10,xpPerLevel:5,xpOverrides:{}},{recipes,recipeKey:'recipe'});
  // Assign every new piece at least one loot source; no map placements are created.
@@ -164,7 +166,7 @@ export function levelRows(sim,opt){
   const style=['melee','ranged','magic'][Math.floor(rnd()*3)],level=low+i%(high-low+1),key='mob-'+i,look=mobConcept(style,seed,tag+'|'+key),n=look.name;
   const a=generateStandaloneAbilities(1,Math.floor(rnd()*4294967296),{wielder:'mob',style,minLevel:level,maxLevel:level,label:name(n)})[0];
   const icon=addSymbol(rows,key+'-symbol',a.name,seed);rows.push(row('abilities',key+'-skill',a.name,abilityPatch(a,style,thematicColor(n,look.body),icon,null)));
-  const loot=gearKeys.filter((_,j)=>j%numMobs===i).map(k=>({itemId:ref(k),chance:10,qtyMin:1,qtyMax:1}));
+  const loot=gearKeys.filter((_,j)=>j%numMobs===i).map(k=>({itemId:ref(k),chance:qualityDropChance(gearQualities.get(k)),qtyMin:1,qtyMax:1}));
   put('mobs',key,n,{body:look.body,attackStyle:style,attackRange:style==='melee'?2:8,abilityIds:[ref(key+'-skill')],dropTable:[...loot,{itemId:potion,chance:25,qtyMin:1,qtyMax:1},{itemId:mana,chance:15,qtyMin:1,qtyMax:1},{itemId:ref('resource'),chance:30,qtyMin:1,qtyMax:1},...(i===0&&mount?[{itemId:-2,mountId:mount,chance:1}]:[]),...(i===0&&pet?[{itemId:-4,petId:pet,chance:2}]:[])],reputationRewards:[{reputationId:rep,amount:5}]});
  }
  const givers=giverList(sim);

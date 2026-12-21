@@ -117,7 +117,7 @@ export function commitDataPlan(mmos,prepared){
  return commitRows(mmos,current.calibrated);
 }
 function commitRows(mmos,rows){
- const created=[],results={},balanceNotes=[],ids=new Map();
+ const created=[],results={},balanceNotes=[],ids=new Map(),newGear=[];
  function resolve(x){if(!x||typeof x!=='object')return x;if(x.$ref){if(!ids.has(x.$ref))fail('Не создана зависимость '+x.$ref);return x.prefix?x.prefix+ids.get(x.$ref):ids.get(x.$ref);}if(Array.isArray(x))return x.map(resolve);return Object.fromEntries(Object.entries(x).map(([k,v])=>[k,resolve(v)]));}
  function track(catalog,id){
   if(!created.some(x=>x.catalog===catalog&&x.id===id))created.push({catalog,id});
@@ -148,6 +148,35 @@ function commitRows(mmos,rows){
   verify(actual,mechanics,before.name+' — параметры после оформления');
   if(error||(look.model&&actual.model!==look.model)||actual.modelColor!==look.color)balanceNotes.push(before.name+': игра не подтвердила часть внешности ('+(error?String(error.message||error):look.model&&actual.model!==look.model?'модель':'окраска')+'); оставлен доступный визуал.');
  }
+ // FX is a documented presentation-only field. Try it independently of model/tint
+ // so a model rejected by an older editor cannot also suppress weapon particles.
+ function applyWeaponFx(id,look){
+  if(!look||!Object.hasOwn(look,'fx'))return;
+  const before=byId(mmos,'items',id);if(!before)fail('Предмет исчез до назначения эффекта.');
+  const {fx,...mechanics}=JSON.parse(JSON.stringify(before));
+  if(fingerprint(fx??null)===fingerprint(look.fx))return;
+  let error,result;
+  try{result=mmos.game.updateItem(id,{fx:look.fx});}catch(e){error=e;}
+  if(result?.droppedClassIds?.length)fail('Косметический эффект снял ограничение класса с '+before.name);
+  const actual=byId(mmos,'items',id);verify(actual,mechanics,before.name+' — параметры после FX');
+  if(error||(look.fx?diffs(actual.fx,look.fx).length:actual.fx!=null))
+   balanceNotes.push(before.name+': игра не подтвердила запрошенный косметический эффект; сохранён доступный эффект'+(actual.fx?.kind?' ('+actual.fx.kind+')':' без частиц')+'.');
+ }
+ function applyMobSize(id,scale,defaultSize){
+  if(!Number.isFinite(scale))return;
+  const before=byId(mmos,'mobs',id);
+  if(!before)fail('Моб исчез до изменения размера.');
+  if(!(Number.isFinite(defaultSize)&&defaultSize>0)){
+   balanceNotes.push(before.name+': базовый размер игры неизвестен; сохранён штатный размер.');return;
+  }
+  const size=Math.round(defaultSize*scale*1000)/1000;
+  if(size===before.size)return;
+  const {size:oldSize,...mechanics}=JSON.parse(JSON.stringify(before));
+  let error;
+  try{mmos.game.updateMobDef(id,{size});}catch(e){error=e;}
+  const actual=byId(mmos,'mobs',id);verify(actual,mechanics,before.name+' — параметры после изменения размера');
+  if(error||diffs(actual.size,size).length)balanceNotes.push(before.name+': размер '+size+' не полностью принят игрой; сохранено '+(actual.size??'штатное значение')+'.');
+ }
  function patchItem(p,look){
   const seed={name:p.name,kind:p.kind};
   for(const k of ['slot','armorType','armamentType','minLevel','quality','classIds'])if(p[k]!==undefined)seed[k]=p[k];
@@ -156,12 +185,16 @@ function commitRows(mmos,rows){
   if(result?.droppedClassIds?.length)fail('Игра сняла ограничение класса с '+p.name);
   // Verify authored mechanics before applying optional presentation fields.
   verify(byId(mmos,'items',id),p,p.name);
-  if(p.kind==='gear'&&typeof mmos.game.fitItemsToTarget==='function'){
-   mmos.game.fitItemsToTarget([id]);
-   const {effects,...identity}=p;verify(byId(mmos,'items',id),identity,p.name);
-   const power=mmos.game.gearStrength?.(id);balanceNotes.push(p.name+': '+(power?.kind==='ok'?power.score.toFixed(2)+' / '+power.target.toFixed(2)+' ('+power.verdict+')':'сила не определена'));
+  if(p.kind==='gear'){
+   const fitted=typeof mmos.game.fitItemsToTarget==='function';
+   if(fitted){
+    mmos.game.fitItemsToTarget([id]);
+    const {effects,...identity}=p;verify(byId(mmos,'items',id),identity,p.name);
+   }
+   newGear.push({id,fitted});
   }
   applyItemLook(id,look);
+  applyWeaponFx(id,look);
   return id;
  }
  try{
@@ -235,8 +268,10 @@ function commitRows(mmos,rows){
      verify(byId(mmos,'items',itemId),{setId:id},piece.name+' — комплект');
     }
    }else{
+    const defaultSize=mode==='mobs'?byId(mmos,mode,id)?.size:undefined;
     mmos.game[specs[mode][1]](id,p);
     verify(byId(mmos,mode,id),p,row.name);
+    if(mode==='mobs')applyMobSize(id,e.sizeScale,defaultSize);
    }
   }
   // Later association operations must not silently change a previously authored spell/class.
@@ -244,6 +279,32 @@ function commitRows(mmos,rows){
    const id=ids.get(row.key),p=resolve(row.patch);
    verify(byId(mmos,row.catalog,id),p,row.name+' — итоговая проверка');
    if(row.catalog==='subclasses')verify(byId(mmos,row.catalog,id),{classId:resolve(row.extra.parent),released:false},row.name+' — родительский класс');
+  }
+  // Read the native meter from the completed world, rather than from the
+  // intermediate position in a level batch. Report inversions between
+  // comparable newly authored pieces; never inflate stats past the game curve
+  // or silently rebalance the player's pre-existing gear.
+  const comparable=new Map();
+  for(const {id,fitted} of newGear){
+   const item=byId(mmos,'items',id);if(!item)fail('Предмет исчез до итоговой проверки баланса.');
+   let power;
+   try{power=mmos.game.gearStrength?.(id);}catch{/* Optional meter failure is reported below, not a reason to delete the world bundle. */}
+   if(power?.kind==='ok'&&Number.isFinite(power.score)&&Number.isFinite(power.target)){
+    const outside=power.verdict!=='balanced'||(Number.isFinite(power.lo)&&power.score<power.lo-1e-6)||(Number.isFinite(power.hi)&&power.score>power.hi+1e-6);
+    balanceNotes.push(item.name+': '+power.score.toFixed(2)+' / '+power.target.toFixed(2)+' ('+power.verdict+')'+(outside?' — ВНИМАНИЕ: за пределами штатного баланса, проверьте статы.':'')+(!fitted?' — штатная подгонка недоступна.':''));
+    const key=fingerprint([item.minLevel,item.slot,item.armorType??null,item.armamentType??null,!!item.twoHanded,item.classIds??null,item.subclassIds??null]);
+    if(!comparable.has(key))comparable.set(key,[]);
+    comparable.get(key).push({name:item.name,quality:item.quality,score:power.score});
+   }else balanceNotes.push(item.name+': '+(fitted?'штатная подгонка вызвана, но шкала силы недоступна.':'черновые статы; штатная подгонка и проверка силы недоступны.'));
+  }
+  for(const group of comparable.values()){
+   const ordered=group.sort((a,b)=>a.quality-b.quality||b.score-a.score);
+   let lower=null,highest=null,tier=-1;
+   for(const g of ordered){
+    if(g.quality!==tier){lower=highest;tier=g.quality;}
+    if(lower&&g.score<=lower.score+1e-6)balanceNotes.push(g.name+': ВНИМАНИЕ: более высокая редкость, но сила не выше сравнимого предмета «'+lower.name+'» того же уровня. Проверьте кривую экипировки.');
+    if(!highest||g.score>highest.score)highest=g;
+   }
   }
   for(const x of created)(results[x.catalog]||(results[x.catalog]=[])).push(x.id);
   Object.defineProperty(results,'balanceNotes',{value:balanceNotes,enumerable:false});

@@ -1,3 +1,4 @@
+import {chooseGearQuality,draftGearEffects,draftSetBonuses} from './balance.js';
 import {mobConcept,mobLook,materialName} from './appearance.js';
 import {normalizeRowNames,createNameAllocator,cleanName} from './names.js';
 // Independent, deterministic, non-spatial content drafts. No API writes in this file.
@@ -88,10 +89,8 @@ export function gearDraft(sim,roleClass,ability,level,i,rnd,slotWanted,rarity){
  let slot=slotWanted||['head','armor','weapon'][i%3];
  if((slot==='weapon'||slot==='offhand')&&!allWeapons.length){if(slotWanted)throw Error('Нет оружия для выбранного класса.');slot='armor';}
  const weapon=(slot==='weapon'||slot==='offhand')?allWeapons[Math.floor(rnd()*allWeapons.length)]:null;
- const quality=rarity==null||rarity==='auto'?(level>=20?2:level>=8?1:0):bound(rarity,0,4,0);
- const budget=Math.max(1,Math.round((level+4)*(1+quality*.25)));
- const stat=role==='tank'?'maxHealth':role==='healer'?'healPower':'damage';
- const effects=weapon&&!weapon.guard?[{stat:'damage',amount:Math.max(1,Math.round(budget/2))}]:[{stat,amount:stat==='maxHealth'?budget:Math.max(1,Math.round(budget/3))},{stat:'armor',amount:Math.max(1,Math.round(budget/4))}].filter((r,j,a)=>a.findIndex(x=>x.stat===r.stat)===j);
+ const quality=chooseGearQuality(level,rarity,rarity==null||rarity==='auto'?rnd():0);
+ const effects=draftGearEffects({level,quality,slot,role,weapon,armor});
  return {kind:'gear',slot,quality,minLevel:level,stackSize:1,healAmount:0,vendorPriceAuto:true,vendorSellable:true,effects,classIds:roleClass?[roleClass.id]:null,...(weapon?{armamentType:weapon.key,twoHanded:weapon.defaultHands===2,...(weapon.defaultHands===1&&weapon.offHand!=='no'?{eitherHand:true}:{})}:{armorType:armor}),...(ability?{abilityIds:[ability.id]}:{})};
 }
 export function generateData(sim,mode,opt){
@@ -141,9 +140,9 @@ export function generateData(sim,mode,opt){
   }else if(mode==='gearSets'){
    const cls=selected(sim,'classes',a,true);
    const basic=gearDraft(sim,cls,null,level,0,rnd,'weapon',opt.quality);
-   const pieces=['head','armor','weapon'].map((slot,j)=>{const piece=slot==='weapon'?basic:gearDraft(sim,cls,null,level,j,rnd,slot,opt.quality);return {...piece,name:makeName(gearLabel(piece)+' '+stem)};});
+   const pieces=['head','armor','weapon'].map((slot,j)=>{const piece=slot==='weapon'?basic:gearDraft(sim,cls,null,level,j,rnd,slot,basic.quality);return {...piece,name:makeName(gearLabel(piece)+' '+stem)};});
    name=makeName('Комплект '+stem);
-   patch={name,bonus2:{effects:[{stat:'maxHealth',amount:5+level}]},bonus3:{effects:[{stat:'damage',amount:Math.max(1,Math.floor(level/3)+1)}]}};
+   patch={name,...draftSetBonuses(level,basic.quality)};
    extra={class:cls.name,pieces};
   }else if(mode==='professions'){
    patch={name,maxLevel:60,learnCost:10+level,xpBase:10,xpPerLevel:5,xpOverrides:{}};

@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.7.2/data.js';
-import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../Mod Content Generator V0.7.2/authoring.js';
-import {recipeRatio} from '../Mod Content Generator V0.7.2/balance.js';
-import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.7.2/batch.js';
-import {fitName,createNameAllocator,nameLimit} from '../Mod Content Generator V0.7.2/names.js';
+import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.7.3/data.js';
+import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../Mod Content Generator V0.7.3/authoring.js';
+import {recipeRatio} from '../Mod Content Generator V0.7.3/balance.js';
+import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.7.3/batch.js';
+import {fitName,createNameAllocator,nameLimit} from '../Mod Content Generator V0.7.3/names.js';
 function fixture(){
  const sim={unlocks:{},classes:{defs:[{id:1,name:'Танк',armorType:'heavy',availableRoles:['tank'],armamentTypes:['sword']}],weaponTypes:[{key:'sword',mainHand:true,defaultHands:1,offHand:'dualWield',defaultStyle:'melee'}]},abilities:{defs:[{id:2,name:'Коготь',wielder:'mob'},{id:3,name:'Удар',wielder:'player'}]},items:{defs:[{id:4,name:'Руда',kind:'material'},{id:5,name:'Зелье',kind:'consumable'}]},mobDefs:{defs:[{id:6,name:'Волк'}]},mounts:{defs:[{id:7,name:'Лошадь',tier:1,speed:1.3}]},petDefs:{defs:[]},quests:{defs:[]},reputations:{defs:[{id:8,name:'Гильдия'}]},achievements:{defs:[]},titles:{defs:[{id:9,text:'Славный'}]},professions:{defs:[{id:10,name:'Алхимия',recipes:[{id:11,name:'Зелье',requiredLevel:1,outputItemId:5}],gatherables:[]}]},gearSets:{defs:[]},symbols:{defs:[]},races:{defs:[]},settlements:[{id:12,kind:'city',name:'Столица',features:['questGiver']},{id:13,kind:'town',name:'Деревня',features:[]}],npcs:[],mobSpawners:[{id:14,mobDefId:6,x:10,y:15,minLevel:1,maxLevel:5,maxMobs:3}]};
  const game={};let counter=100;let writes=0;
@@ -16,7 +16,7 @@ function fixture(){
   return {...p,...(typeof p.name==='string'?{name:p.name.trim().slice(0,cat==='achievements'?32:40)}:{}),...(cat==='titles'&&typeof p.text==='string'?{text:p.text.trim().slice(0,24)}:{})};
  }
  for(const [cat,suffix] of Object.entries(apiMap)){
-  game['create'+suffix]=(p)=>{writes++;const id=counter++;sim[catalogMap[cat]].defs.push({id,...(cat==='professions'?{recipes:[],gatherables:[]}:cat==='quests'?{givers:[]}:{}),...(p&&typeof p==='object'?structuredClone(capPatch(cat,p)): {})});return id;};
+  game['create'+suffix]=(p)=>{writes++;const id=counter++;sim[catalogMap[cat]].defs.push({id,...(cat==='professions'?{recipes:[],gatherables:[]}:cat==='quests'?{givers:[]}:cat==='mobs'?{size:1}:{}),...(p&&typeof p==='object'?structuredClone(capPatch(cat,p)): {})});return id;};
   game['update'+suffix]=(id,p)=>{writes++;Object.assign(get(cat,id),structuredClone(capPatch(cat,p)));};
   game['delete'+suffix]=(id)=>{writes++;sim[catalogMap[cat]].defs=sim[catalogMap[cat]].defs.filter(d=>d.id!==id);};
  }
@@ -573,7 +573,7 @@ test('visual plan must still match at commit; model changes invalidate the previ
  mmos.game.previewGearPlan=o=>{const p=original(o);p.cells[0].model='different-prop';return p;};
  assert.throws(()=>commitDataPlan(mmos,plan),/Предпросмотр устарел/);assert.equal(writes(),0);
 });
-import {mobBodyLabels,thematicColor,paletteForName} from '../Mod Content Generator V0.7.2/appearance.js';
+import {mobBodyLabels,thematicColor,paletteForName} from '../Mod Content Generator V0.7.3/appearance.js';
 
 test('observed achievement editor clamps at 32 characters; reject the reported 40-character draft before writes',()=>{
  const {mmos,writes}=fixture(),long='Защитник нового рубежа Пепельного ущелья';
@@ -647,4 +647,122 @@ test('long achievement names from continuous generation and collisions respect t
   assert.equal(result.achievements.length,20);
  }
  assert.equal(new Set(sim.achievements.defs.map(d=>d.name)).size,60);
+});
+
+import {mobSizeScale,weaponFx} from '../Mod Content Generator V0.7.3/appearance.js';
+import {chooseGearQuality,draftGearBudget,draftGearEffects,qualityDropChance} from '../Mod Content Generator V0.7.3/balance.js';
+
+test('mob scales are species-appropriate, varied, deterministic and bound to the engine default',()=>{
+ assert.ok(mobSizeScale('Медведь Пламени','bear')>mobSizeScale('Волк Пламени','wolf'));
+ assert.ok(mobSizeScale('Голем Камня','earth')>mobSizeScale('Летучая мышь Пламени','bat'));
+ assert.ok(mobSizeScale('Гигантский волк','wolf')>mobSizeScale('Карликовый волк','wolf'));
+ const {sim,mmos}=fixture(),opt={count:20,seed:42,style:'random',a:'none'},rows=generateData(sim,'mobs',opt);
+ const create=mmos.game.createMobDef;mmos.game.createMobDef=()=>{const id=create();mmos.game.updateMobDef(id,{size:2});return id;};
+ const plan=prepareDataPlan(mmos,'mobs',rows,opt);
+ const r=commitDataPlan(mmos,plan);
+ assert.ok(new Set(plan.calibrated.map(x=>x.extra.sizeScale)).size>5);
+ for(const [i,id] of r.mobs.entries()){
+  const m=sim.mobDefs.defs.find(m=>m.id===id),s=plan.calibrated[i].extra.sizeScale;
+  assert.equal(m.size,Math.round(2*s*1000)/1000);
+  assert.equal(s,mobSizeScale(m.name,m.body));
+  assert.ok(s>=.45&&s<=1.8);
+ }
+});
+
+test('mob-size clamps are cosmetic warnings, but corruption of a mechanical field still rolls back',()=>{
+ const {sim,mmos}=fixture(),opt={count:12,seed:21,style:'random',a:'2'},update=mmos.game.updateMobDef;
+ mmos.game.updateMobDef=(id,p)=>update(id,p.size===undefined?p:{...p,size:1});
+ let r=commitDataPlan(mmos,prepareDataPlan(mmos,'mobs',generateData(sim,'mobs',opt),opt));
+ assert.equal(r.mobs.length,12);assert.ok(r.balanceNotes.some(n=>n.includes('размер')&&n.includes('не полностью')));
+ const prior=structuredClone(sim),next={...opt,seed:22,skipExisting:true};
+ mmos.game.updateMobDef=(id,p)=>update(id,p.size===undefined?p:{...p,abilityIds:[]});
+ assert.throws(()=>commitDataPlan(mmos,prepareDataPlan(mmos,'mobs',generateData(sim,'mobs',next),next)),/abilityIds/);
+ assert.deepEqual(sim,prior);
+});
+
+test('only epic and legendary hand gear has thematic cosmetic FX',()=>{
+ const make=(name,quality=3,slot='weapon')=>({name,kind:'gear',slot,quality});
+ for(const [name,kind] of [['Меч Ледяного пламени','frost'],['Лук Пепла','ember'],['Кинжал Ядовитой рощи','venom'],['Посох Грозы','storm'],['Меч Рассвета','radiant'],['Гримуар Рун','arcane'],['Серебряный меч Инея','frost']]){
+  const epic=weaponFx(make(name)),legend=weaponFx(make(name,4,'offhand'));
+  assert.equal(epic.kind,kind);assert.equal(legend.kind,kind);assert.ok(legend.intensity>epic.intensity);
+  assert.ok(Number.isInteger(epic.color)&&epic.color>=0&&epic.color<=0xffffff);
+  assert.deepEqual(epic,weaponFx(make(name)));
+  for(const q of [0,1,2])assert.equal(weaponFx(make(name,q)),null);
+  assert.equal(weaponFx(make(name,4,'armor')),null);
+ }
+});
+
+test('FX is applied to standalone weapons, including when model tint is not supported',()=>{
+ const {sim,mmos}=fixture(),opt={count:9,seed:12,kind:'gear',a:'1',level:5,quality:'4'},update=mmos.game.updateItem;
+ mmos.game.updateItem=(id,p)=>{const {model,modelColor,...rest}=p;return update(id,rest);};
+ const rows=generateData(sim,'items',opt),plan=prepareDataPlan(mmos,'items',rows,opt),result=commitDataPlan(mmos,plan);
+ assert.ok(plan.calibrated.some(r=>r.extra.itemLook.fx));
+ for(const [i,id] of result.items.entries()){
+  const p=sim.items.defs.find(x=>x.id===id),look=plan.calibrated[i].extra.itemLook;
+  assert.deepEqual(p.fx??null,look.fx);
+  assert.equal(p.minLevel,5);assert.equal(p.quality,4);assert.deepEqual(p.classIds,[1]);
+ }
+});
+
+test('FX rejection is non-fatal but cosmetic updates cannot alter the equipment mechanics',()=>{
+ const {sim,mmos}=fixture(),opt={count:6,seed:12,kind:'gear',a:'1',level:5,quality:'3'},update=mmos.game.updateItem;
+ mmos.game.updateItem=(id,p)=>{if('fx' in p)return;return update(id,p);};
+ const rows=generateData(sim,'items',opt),r=commitDataPlan(mmos,prepareDataPlan(mmos,'items',rows,opt));
+ assert.equal(r.items.length,6);assert.ok(r.balanceNotes.some(n=>n.includes('не подтвердила запрошенный косметический эффект')));
+ const old=structuredClone(sim),next={...opt,seed:13,skipExisting:true};
+ mmos.game.updateItem=(id,p)=>{update(id,p);if('fx' in p)update(id,{minLevel:1});};
+ assert.throws(()=>commitDataPlan(mmos,prepareDataPlan(mmos,'items',generateData(sim,'items',next),next)),/minLevel/);
+ assert.deepEqual(sim,old);
+});
+
+test('fallback budgets rise with level and rarity; role and weapon type determine stat mix',()=>{
+ for(let l=1;l<=60;l++)for(let q=0;q<5;q++){
+  const b=draftGearBudget(l,q);
+  if(q>0)assert.ok(b>draftGearBudget(l,q-1));
+  if(l>1)assert.ok(b>draftGearBudget(l-1,q));
+  assert.ok(b<=1.53*draftGearBudget(l,0));
+  assert.equal(chooseGearQuality(l,String(q),.999),q);
+ }
+ for(const level of [1,30,60]){
+  const r=Array.from({length:1000},(_,i)=>chooseGearQuality(level,'auto',(i+.5)/1000));
+  assert.deepEqual([...new Set(r)],[0,1,2,3,4]);
+  assert.ok(r.filter(q=>q===0).length>r.filter(q=>q===4).length);
+ }
+ const draft=(role,weapon)=>draftGearEffects({level:20,quality:2,slot:'weapon',role,weapon,armor:'medium'});
+ assert.ok(draft('healer',{key:'staff'}).some(x=>x.stat==='healPower'));
+ assert.ok(draft('tank',{key:'sword'}).some(x=>x.stat==='maxHealth'));
+ assert.ok(draft('tank',{key:'shield',guard:true}).some(x=>x.stat==='armor'));
+ assert.ok(!draft('tank',{key:'shield',guard:true}).some(x=>x.stat==='damage'));
+ assert.notDeepEqual(draft('damage',{key:'dagger'}),draft('damage',{key:'axe'}));
+});
+
+test('epic level packs have uniform rarity within sets, FX on hand slots only, and rarity-aware loot',()=>{
+ const {sim,mmos}=fixture(),opt={level:5,levelMax:10,seed:123,quality:'3',giver:'none'},build=()=>levelRows(sim,opt);
+ const plan=prepareBatchPlan(mmos,build(),build),r=commitDataPlan(mmos,plan);
+ const gear=sim.items.defs.filter(i=>r.items.includes(i.id)&&i.kind==='gear');
+ assert.ok(gear.length>=7);
+ assert.ok(gear.every(i=>i.quality===3&&i.minLevel>=5&&i.minLevel<=10));
+ for(const i of gear){
+  assert.deepEqual(i.fx??null,weaponFx(i));
+  const drops=sim.mobDefs.defs.filter(m=>r.mobs.includes(m.id)).flatMap(m=>m.dropTable).filter(d=>d.itemId===i.id);
+  assert.ok(drops.length);assert.ok(drops.every(d=>d.chance===qualityDropChance(3)));
+ }
+ for(let q=1;q<=4;q++)assert.ok(qualityDropChance(q)<qualityDropChance(q-1));
+});
+
+test('native fit precedes cosmetics, final meter reports actual power and outliers',()=>{
+ const {sim,mmos}=fixture(),opt={count:3,seed:13,kind:'gear',a:'1',level:5,quality:'3'},fitted=[];
+ mmos.game.fitItemsToTarget=ids=>{fitted.push(...ids);for(const id of ids){const p=sim.items.defs.find(x=>x.id===id);assert.equal(p.minLevel,5);assert.equal(p.quality,3);assert.equal(p.fx,undefined);mmos.game.updateItem(id,{effects:[{stat:'damage',amount:12}]});}return ids.length;};
+ mmos.game.gearStrength=id=>({kind:'ok',score:12,target:10,lo:9,hi:11,verdict:'strong'});
+ const r=commitDataPlan(mmos,prepareDataPlan(mmos,'items',generateData(sim,'items',opt),opt));
+ assert.deepEqual(fitted,r.items);assert.ok(r.balanceNotes.filter(n=>n.includes('за пределами штатного баланса')).length===3);
+});
+
+test('same-level rarity comparison detects an inverted or tied native gear score without changing old items',()=>{
+ const {sim,mmos}=fixture(),opt={count:1,seed:1,kind:'gear',a:'1',level:5,quality:'0'},base=generateData(sim,'items',opt)[0];
+ const rows=[0,3,4].map(q=>({...base,catalog:'items',key:'q'+q,name:'Шлем '+['Севера','Сумерек','Пепла','Моря','Снега'][q],patch:{...base.patch,quality:q,name:'Шлем '+['Севера','Сумерек','Пепла','Моря','Снега'][q]}}));
+ mmos.game.fitItemsToTarget=ids=>ids.length;
+ mmos.game.gearStrength=id=>({kind:'ok',score:sim.items.defs.find(p=>p.id===id).quality===3?9:10,target:10,lo:9,hi:11,verdict:'balanced'});
+ const r=commitDataPlan(mmos,prepareBatchPlan(mmos,rows,()=>rows));
+ assert.equal(r.items.length,3);assert.equal(r.balanceNotes.filter(n=>n.includes('но сила не выше')).length,2);
 });
