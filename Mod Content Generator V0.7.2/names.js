@@ -1,5 +1,6 @@
-// Confirmed editor text limits: symbol name 40, title text 24 UTF-16 code units.
-export const nameLimit=catalog=>catalog==='titles'?24:40;
+// Confirmed editor limits: symbols 40, achievements 32, titles 24 UTF-16 code units.
+// Other catalogs use the original conservative 40-character budget.
+export const nameLimit=catalog=>({titles:24,achievements:32}[catalog]??40);
 const adjectives=['Северного','Южного','Лунного','Зимнего','Ледяного','Серого','Алого','Золотого','Серебряного','Медного','Багрового','Древнего','Дальнего','Тихого','Вольного','Рунного','Тёмного','Светлого','Пепельного','Янтарного','Грозового','Лесного','Каменного','Ночного'];
 const places=['дозора','леса','рубежа','ветра','предела','пика','берега','хребта','света','огня','неба','ущелья','звона','пламени','солнца','потока','странника','сокола','ворона','волка'];
 const epithets=['Бури','Рассвета','Севера','Сумерек','Луны','Ветра','Рун','Пепла','Камня','Дозора','Леса','Огня','Моря','Снега','Света','Тени','Зари','Грозы','Меди','Янтаря','Искры','Стужи','Долины','Рубежа','Неба','Вершин','Прилива','Волны','Листа','Инея','Гранита','Полёта','Клинка','Сокола','Ворона','Волка','Пути','Перевала','Пламени','Песка','Реки','Росы','Кедра','Тумана','Звезды','Рощи','Солнца','Земли','Чести','Силы','Покоя','Мрака','Эха','Рассветных гор','Диких степей','Тихих вод','Белых скал','Синих озёр','Старых рун','Дальних троп','Красных скал','Высоких гор','Зелёных долин','Чёрных песков'];
@@ -37,10 +38,13 @@ export function nameTheme(seed,identity){
 // exposing technical IDs. Existing world names are supplied for interactive runs.
 export function createNameAllocator(seed=0,existing=()=>[]){
  const used=new Map();
- return (value,catalog,identity='')=>{
+ const reserve=(name,catalog)=>{
   if(!used.has(catalog))used.set(catalog,new Set(existing(catalog).map(v=>String(v??'').trim().toLowerCase())));
-  const reserved=used.get(catalog),base=fitName(value,catalog),limit=nameLimit(catalog);
-  const take=name=>{const key=name.toLowerCase();if(!name||reserved.has(key))return false;reserved.add(key);return true;};
+  const reserved=used.get(catalog),key=name.toLowerCase();
+  if(!name||reserved.has(key))return false;reserved.add(key);return true;
+ };
+ const claim=(value,catalog,identity='')=>{
+  const base=fitName(value,catalog),limit=nameLimit(catalog),take=name=>reserve(name,catalog);
   if(take(base))return base;
   const h=hashName(String(seed)+'|'+catalog+'|'+identity+'|'+base);
   // Preserve the main noun / phrase, plus a meaningful epithet. The pool also
@@ -57,6 +61,9 @@ export function createNameAllocator(seed=0,existing=()=>[]){
   }
   throw Error('Не хватает уникальных естественных названий: '+base+'. Выберите другое зерно или сократите количество.');
  };
+ // Reserve an exact natural label, without clipping or changing its meaning.
+ claim.exact=(name,catalog)=>cleanName(name)===name&&name.length<=nameLimit(catalog)&&reserve(name,catalog);
+ return claim;
 }
 export function normalizeRowNames(r,catalog=r.catalog,naming=null){
  const claim=(name,cat,key)=>naming?naming(name,cat,key):fitName(name,cat);

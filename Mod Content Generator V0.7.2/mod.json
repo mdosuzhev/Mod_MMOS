@@ -2,7 +2,7 @@
   "format": 1,
   "id": "mdosuzhev.content-generator",
   "name": "MMOS Content Generator",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "apiVersion": 1,
   "author": "mdosuzhev",
   "description": "Seeded world-independent authoring and linked level-band content bundles.",

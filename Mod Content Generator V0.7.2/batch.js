@@ -1,5 +1,5 @@
 import {mobConcept,mobLook,thematicColor} from './appearance.js';
-import {normalizeRowNames,nameTheme} from './names.js';
+import {normalizeRowNames,nameTheme,nameLimit} from './names.js';
 import {definitions,rawDefinitions,gearDraft,gearLabel,activeWeapons,giverList,symbolPrims24,worldNameAllocator} from './data.js';
 import {generateClasses,generateStandaloneAbilities,generateSubclassDrafts,generateRaces} from './generator.js';
 export const ref=(key,prefix='')=>({$ref:key,...(prefix?{prefix}:{})});
@@ -12,6 +12,52 @@ function symbol(name,seed){
  return {name,prims:symbolPrims24([{k:'g',pts,w:4},{k:'c',x:50,y:50,r:8+hash(name)%8,w:3}])};
 }
 function addSymbol(rows,key,name,seed){const n='Знак: '+name;rows.push(row('symbols',key,n,symbol(n,seed)));return ref(key,'sym-');}
+// Finalize owner names before symbol names, but preserve dependency order
+// (symbol creation must still precede its class/ability/subclass). The
+// preview label, authored name and reference always describe the same owner.
+function finalizeBatchNames(sim,opt,rows,naming=worldNameAllocator(sim,opt)){
+ const namedRows=new Map(),owners=new Map(),itemNames=new Map(),sourceNames=new Map();
+ for(const initial of rows){
+  if(initial.catalog==='symbols')continue;
+  let r=initial;
+  if(r.extra.recipes)r={...r,extra:{...r.extra,recipes:r.extra.recipes.map(recipe=>{
+   const output=itemNames.get(recipe.outputItemId?.$ref);
+   return output?{...recipe,name:output}:recipe;
+  })}};
+  let named=normalizeRowNames(r,r.catalog,naming);
+  if(r.catalog==='mobs')named={...named,patch:mobLook(named.patch)};
+  namedRows.set(r.key,named);
+  if(r.catalog==='items')itemNames.set(r.key,named.name);
+  for(const [i,piece] of (named.extra.pieces||[]).entries())if(named.extra.pieceKeys?.[i])itemNames.set(named.extra.pieceKeys[i],piece.name);
+  if(named.extra.gatherKey&&named.extra.gather)sourceNames.set(named.extra.gatherKey,named.extra.gather.name);
+  if(named.extra.recipeKey&&named.extra.recipes?.length)sourceNames.set(named.extra.recipeKey,named.extra.recipes[0].name);
+  if(r.catalog==='quests'&&named.patch.objective?.type==='profession'){
+   const o=named.patch.objective,source=sourceNames.get(o.sourceId?.$ref);
+   if(source)named={...named,patch:{...named.patch,description:(o.activity==='gather'?'Соберите':'Изготовьте')+' '+o.count+' ед.: «'+source+'».'}};
+   namedRows.set(r.key,named);
+  }
+  if(r.catalog==='achievements'){
+   const criterion=named.patch.criteria?.find(c=>c.subject?.kind==='mobDef'&&c.subject.id?.$ref);
+   const target=criterion&&namedRows.get(criterion.subject.id.$ref);
+   if(target)named={...named,patch:{...named.patch,description:'Победите '+criterion.count+' мобов типа «'+target.name+'».'}};
+   namedRows.set(r.key,named);
+  }
+  const main=r.catalog==='classes'||r.catalog==='subclasses',icon=main?named.patch.symbol:named.patch.icon;
+  if(icon?.$ref&&(main||r.catalog==='abilities')){
+   const priority=main?2:1,previous=owners.get(icon.$ref);
+   if(!previous||priority>previous.priority)owners.set(icon.$ref,{name:named.name,priority});
+  }
+ }
+ return rows.map(r=>{
+  if(r.catalog!=='symbols')return namedRows.get(r.key);
+  const owner=owners.get(r.key);
+  if(!owner)return normalizeRowNames(r,r.catalog,naming);
+  // A full owner name is more useful than "Знак: ..." clipped mid-title.
+  const alternatives=['Знак: '+owner.name,'Символ: '+owner.name,owner.name].filter(n=>n.length<=nameLimit('symbols'));
+  const label=alternatives.find(n=>naming.exact(n,'symbols'))||naming(owner.name,'symbols',r.key);
+  return {...r,name:label,patch:symbol(label,opt.seed)};
+ });
+}
 // Direct attacks do not author inactive chain/terrain settings; MMOS supplies its own valid defaults.
 function abilityPatch(a,style,color,icon,owner,sub=false){
  return {name:a.name,icon,target:a.target,wielder:a.wielder||'player',radius:0,aoeShape:'circle',delivery:'direct',range:a.selfOnly?0:a.range,castTime:0,effects:a.effects,cost:a.cost,cooldown:a.cooldown,allowAll:!owner&&!sub&&a.wielder!=='mob',roles:[],classIds:owner?[owner]:[],minLevel:a.minLevel,visual:style==='magic'?'bolt':'burst',color:color??0x789bc1,ranks:[],...(a.selfOnly?{selfOnly:true}:{})};
@@ -52,8 +98,7 @@ export function nativeRows(sim,mode,opt){
  }else if(mode==='races'){
   for(const r of generateRaces(opt.count,seed,opt).slice(skip))rows.push(row('races',r.key,r.name,{name:r.name,head:r.head,back:r.back,bodyScale:r.bodyScale,faction:null,effects:r.effects,released:false,expansionIndex:null,classIds:parent?[parent.id]:null,abilityIds:[]}));
  }
- const naming=worldNameAllocator(sim,opt);
- return rows.map(r=>normalizeRowNames(r,r.catalog,naming));
+ return finalizeBatchNames(sim,opt,rows);
 }
 export function expandDataRows(mode,rows,sim={},opt={}){
  const naming=worldNameAllocator(sim,opt);
@@ -63,7 +108,7 @@ export function expandDataRows(mode,rows,sim={},opt={}){
   const a=generateStandaloneAbilities(1,seed,{wielder:'mob',style,minLevel:level,maxLevel:level,label:r.name})[0];
   const key=r.key+'-skill',out=[],icon=addSymbol(out,key+'-symbol',a.name,seed);
   out.push(row('abilities',key,a.name,abilityPatch(a,style,r.patch.color??0x789bc1,icon,null)));
-  const named=out.map(x=>normalizeRowNames(x,x.catalog,naming));
+  const named=finalizeBatchNames(sim,{...opt,seed},out,naming);
   named.push({...r,catalog:mode,patch:{...r.patch,abilityIds:[ref(key)]}});
   return named;
  });
@@ -107,7 +152,7 @@ export function levelRows(sim,opt){
    if(!weapon.twoHanded){const off=activeWeapons(sim).find(w=>v.cls.armamentTypes?.includes(w.key)&&w.defaultHands===1&&w.offHand!=='no'&&(w.guard||v.cls.dualWield||w.offHand==='free'));if(off){const p=gearDraft(sim,v.cls,null,level,3,rnd,'offhand',opt.quality);delete p.eitherHand;pieces.push({...p,name:gearLabel(p)+' '+theme});}}
    if(v.sub)for(const p of pieces)p.subclassIds=[v.sub.id];
    const pieceKeys=pieces.map((p,i)=>k+'-'+i);gearKeys.push(...pieceKeys);
-   recipes.push({name:'Изготовление: '+pieces[2].name,inputs:[{itemId:ref('resource'),qty:Math.max(2,Math.ceil(level/2))}],outputItemId:ref(pieceKeys[2]),outputQty:1,requiredLevel:level,craftSeconds:5+Math.ceil(level/5),xpReward:5+level});
+   recipes.push({name:pieces[2].name,inputs:[{itemId:ref('resource'),qty:Math.max(2,Math.ceil(level/2))}],outputItemId:ref(pieceKeys[2]),outputQty:1,requiredLevel:level,craftSeconds:5+Math.ceil(level/5),xpReward:5+level});
    put('gearSets',k,n,{bonus2:{effects:[{stat:'maxHealth',amount:5+level}]},bonus3:{effects:[{stat:'damage',amount:Math.max(1,Math.floor(level/3)+1)}]}},{pieces,pieceKeys});
   }
   const p=gearDraft(sim,cls,null,high,1,rnd,undefined,'1');const k='extra-'+cls.id;put('items',k,gearLabel(p)+' '+nameTheme(seed,tag+'|'+k),p);gearKeys.push(k);
@@ -129,17 +174,6 @@ export function levelRows(sim,opt){
  for(const [i,activity,source] of [[0,'gather','source'],[1,'craft','recipe']]){
   const quest=put('quests','quest-'+i,i?'Заказ ремесленника':'Заказ собирателя',{description:'Выполните заказ профессии.',level:low,minLevel:low,objective:{type:'profession',activity,sourceId:ref(source),count:3+i},reward:{gold:low*2+3,bonusXp:low*3,items:[{itemId:potion,qty:1}],titleId:0,choiceItems:[],reputationRewards:[{reputationId:rep,amount:10}],professionXp:5},repeatable:false,cooldownDays:0,nextQuestId:0},{giver:giverRef});
  }
- put('achievements','achievement','Защитник нового рубежа',{description:'Победите противников рубежа.',criteria:[{kind:'count',stat:'mobKills',count:10+high,subject:{kind:'mobDef',id:ref('mob-0')}}],mode:'all',points:10,holderCap:0,hidden:false,reward:{gold:0,items:[],titleId:title,mountId:0}});
- const naming=worldNameAllocator(sim,opt),itemNames=new Map();
- return rows.map(r=>{
-  if(r.extra.recipes)r={...r,extra:{...r.extra,recipes:r.extra.recipes.map(recipe=>{
-   const output=itemNames.get(recipe.outputItemId?.$ref);
-   return output?{...recipe,name:'Изготовление: '+output}:recipe;
-  })}};
-  let named=normalizeRowNames(r,r.catalog,naming);
-  if(r.catalog==='mobs')named={...named,patch:mobLook(named.patch)};
-  if(r.catalog==='items')itemNames.set(r.key,named.name);
-  for(const [i,piece] of (named.extra.pieces||[]).entries())itemNames.set(named.extra.pieceKeys[i],piece.name);
-  return named;
- });
+ put('achievements','achievement','Покоритель рубежа',{description:'Победите противников рубежа.',criteria:[{kind:'count',stat:'mobKills',count:10+high,subject:{kind:'mobDef',id:ref('mob-0')}}],mode:'all',points:10,holderCap:0,hidden:false,reward:{gold:0,items:[],titleId:title,mountId:0}});
+ return finalizeBatchNames(sim,opt,rows);
 }

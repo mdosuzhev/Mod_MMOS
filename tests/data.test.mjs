@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.7.1/data.js';
-import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../Mod Content Generator V0.7.1/authoring.js';
-import {recipeRatio} from '../Mod Content Generator V0.7.1/balance.js';
-import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.7.1/batch.js';
-import {fitName,createNameAllocator} from '../Mod Content Generator V0.7.1/names.js';
+import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.7.2/data.js';
+import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../Mod Content Generator V0.7.2/authoring.js';
+import {recipeRatio} from '../Mod Content Generator V0.7.2/balance.js';
+import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.7.2/batch.js';
+import {fitName,createNameAllocator,nameLimit} from '../Mod Content Generator V0.7.2/names.js';
 function fixture(){
  const sim={unlocks:{},classes:{defs:[{id:1,name:'Танк',armorType:'heavy',availableRoles:['tank'],armamentTypes:['sword']}],weaponTypes:[{key:'sword',mainHand:true,defaultHands:1,offHand:'dualWield',defaultStyle:'melee'}]},abilities:{defs:[{id:2,name:'Коготь',wielder:'mob'},{id:3,name:'Удар',wielder:'player'}]},items:{defs:[{id:4,name:'Руда',kind:'material'},{id:5,name:'Зелье',kind:'consumable'}]},mobDefs:{defs:[{id:6,name:'Волк'}]},mounts:{defs:[{id:7,name:'Лошадь',tier:1,speed:1.3}]},petDefs:{defs:[]},quests:{defs:[]},reputations:{defs:[{id:8,name:'Гильдия'}]},achievements:{defs:[]},titles:{defs:[{id:9,text:'Славный'}]},professions:{defs:[{id:10,name:'Алхимия',recipes:[{id:11,name:'Зелье',requiredLevel:1,outputItemId:5}],gatherables:[]}]},gearSets:{defs:[]},symbols:{defs:[]},races:{defs:[]},settlements:[{id:12,kind:'city',name:'Столица',features:['questGiver']},{id:13,kind:'town',name:'Деревня',features:[]}],npcs:[],mobSpawners:[{id:14,mobDefId:6,x:10,y:15,minLevel:1,maxLevel:5,maxMobs:3}]};
  const game={};let counter=100;let writes=0;
@@ -13,7 +13,7 @@ function fixture(){
  const apiMap={items:'Item',mobs:'MobDef',mounts:'Mount',pets:'PetDef',quests:'Quest',reputations:'Reputation',achievements:'Achievement',titles:'Title',professions:'Profession',gearSets:'GearSet',symbols:'Symbol',classes:'Class',abilities:'Ability',races:'Race'};
  function capPatch(cat,p){
   if(!p||typeof p!=='object')return p;
-  return {...p,...(typeof p.name==='string'?{name:p.name.trim().slice(0,40)}:{}),...(cat==='titles'&&typeof p.text==='string'?{text:p.text.trim().slice(0,24)}:{})};
+  return {...p,...(typeof p.name==='string'?{name:p.name.trim().slice(0,cat==='achievements'?32:40)}:{}),...(cat==='titles'&&typeof p.text==='string'?{text:p.text.trim().slice(0,24)}:{})};
  }
  for(const [cat,suffix] of Object.entries(apiMap)){
   game['create'+suffix]=(p)=>{writes++;const id=counter++;sim[catalogMap[cat]].defs.push({id,...(cat==='professions'?{recipes:[],gatherables:[]}:cat==='quests'?{givers:[]}:{}),...(p&&typeof p==='object'?structuredClone(capPatch(cat,p)): {})});return id;};
@@ -342,7 +342,7 @@ test('long class name in a level bundle: nested gear, gathering and recipes pass
  const {sim,mmos}=fixture();sim.classes.defs[0].name='Страж древнейшего рубежа северных земель и дальних долин · 123456z';
  const opt={level:1,levelMax:5,seed:4294967295},build=()=>levelRows(sim,opt),rows=build();
  for(const r of rows){
-  assert.ok(r.name.length<=(r.catalog==='titles'?24:40));
+  assert.ok(r.name.length<=nameLimit(r.catalog));
   for(const p of r.extra.pieces||[])assert.ok(p.name.length<=40);
   if(r.extra.gather)assert.ok(r.extra.gather.name.length<=40);
   for(const recipe of r.extra.recipes||[])assert.ok(recipe.name.length<=40);
@@ -403,7 +403,7 @@ function assertNaturalNames(rows){
   for(const recipe of [...(r.extra?.recipes||[]),...(r.extra?.recipe?[r.extra.recipe]:[])])names.push(['recipes',recipe.name]);
  }
  for(const [cat,name] of names){
-  assert.ok(name?.length>0&&name.length<=(cat==='titles'?24:40),cat+': '+name);
+  assert.ok(name?.length>0&&name.length<=nameLimit(cat),cat+': '+name);
   assert.ok(!/[a-z0-9·#]/iu.test(name),'Technical label: '+name);
  }
 }
@@ -573,4 +573,78 @@ test('visual plan must still match at commit; model changes invalidate the previ
  mmos.game.previewGearPlan=o=>{const p=original(o);p.cells[0].model='different-prop';return p;};
  assert.throws(()=>commitDataPlan(mmos,plan),/Предпросмотр устарел/);assert.equal(writes(),0);
 });
-import {mobBodyLabels,thematicColor,paletteForName} from '../Mod Content Generator V0.7.1/appearance.js';
+import {mobBodyLabels,thematicColor,paletteForName} from '../Mod Content Generator V0.7.2/appearance.js';
+
+test('observed achievement editor clamps at 32 characters; reject the reported 40-character draft before writes',()=>{
+ const {mmos,writes}=fixture(),long='Защитник нового рубежа Пепельного ущелья';
+ assert.equal(long.length,40);assert.equal(long.slice(0,32),'Защитник нового рубежа Пепельног');
+ assert.equal(nameLimit('achievements'),32);assert.equal(nameLimit('titles'),24);assert.equal(nameLimit('symbols'),40);
+ const clean=fitName(long,'achievements');
+ assert.equal(clean,'Защитник нового рубежа');
+ const raw={catalog:'achievements',key:'ach',name:long,patch:{name:long,description:'Победите противников рубежа.'},extra:{}};
+ assert.throws(()=>prepareBatchPlan(mmos,[raw],()=>[raw]),/максимум 32 знаков/);
+ assert.equal(writes(),0);
+});
+test('reported four-class 5–10 level pack survives the native achievement name clamp, including name collisions',()=>{
+ const {sim,mmos}=fixture();sim.classes.defs=[
+  {id:6,name:'Следопыт',armorType:'light',attackStyle:'ranged',availableRoles:['damage'],armamentTypes:['bow','crossbow']},
+  {id:7,name:'Страж',armorType:'heavy',attackStyle:'melee',availableRoles:['tank'],armamentTypes:['dagger','sword','shield']},
+  {id:8,name:'Маг',armorType:'cloth',attackStyle:'magic',availableRoles:['damage'],armamentTypes:['wand']},
+  {id:9,name:'Жрец',armorType:'cloth',attackStyle:'magic',availableRoles:['healer'],armamentTypes:['wand']}
+ ];
+ sim.classes.weaponTypes.push({key:'dagger',mainHand:true,defaultHands:1,defaultStyle:'melee',offHand:'dualWield'},
+  {key:'shield',mainHand:false,defaultHands:1,defaultStyle:'melee',offHand:'free',guard:true},
+  {key:'bow',mainHand:true,defaultHands:2,defaultStyle:'ranged',offHand:'no'},
+  {key:'crossbow',mainHand:true,defaultHands:2,defaultStyle:'ranged',offHand:'no'},
+  {key:'wand',mainHand:true,defaultHands:1,defaultStyle:'magic',offHand:'no'});
+ sim.npcs=[{id:13,name:'Мастер'}];const opt={seed:92,level:5,levelMax:10,quality:'auto',giver:'npc:13',skipExisting:true};
+ const build=()=>levelRows(sim,opt),before=build();
+ assert.equal(before.length,49);assert.equal(before.filter(r=>r.catalog==='gearSets').length,8);
+ // Force the naming collisions that appeared in the player's preview.
+ for(const r of before.filter(r=>r.catalog==='abilities'))sim.abilities.defs.push({id:200+sim.abilities.defs.length,name:r.name,wielder:'player'});
+ for(const r of before.filter(r=>r.catalog==='symbols'))sim.symbols.defs.push({id:300+sim.symbols.defs.length,name:r.name});
+ sim.achievements.defs.push({id:450,name:'Покоритель рубежа'});
+ const rows=build(),byKey=new Map(rows.map(r=>[r.key,r]));
+ assert.equal(rows.length,49);
+ for(const r of rows.filter(r=>r.catalog==='abilities')){
+  const icon=byKey.get(r.patch.icon.$ref);
+  assert.ok(['Знак: '+r.name,'Символ: '+r.name,r.name].includes(icon.name),icon.name+' vs '+r.name);
+ }
+ const itemsByKey=new Map(rows.filter(r=>r.catalog==='items').map(r=>[r.key,r.name]));
+ for(const r of rows.filter(r=>r.extra.pieces))for(const [i,piece] of r.extra.pieces.entries())itemsByKey.set(r.extra.pieceKeys[i],piece.name);
+ assert.equal(rows.filter(r=>r.extra.pieces).reduce((n,r)=>n+r.extra.pieces.length,0),26);
+ const crafting=rows.find(r=>r.extra.recipes);
+ assert.equal(crafting.extra.recipes.length,10);
+ for(const recipe of crafting.extra.recipes)assert.equal(recipe.name,itemsByKey.get(recipe.outputItemId.$ref));
+ const achievement=rows.find(r=>r.catalog==='achievements'),mob=byKey.get(achievement.patch.criteria[0].subject.id.$ref);
+ assert.ok(achievement.name.length<=32);assert.ok(achievement.patch.description.includes(mob.name));
+ const result=commitDataPlan(mmos,prepareBatchPlan(mmos,rows,build));
+ assert.equal(result.achievements.length,1);assert.equal(result.items.length,33);assert.equal(result.gearSets.length,8);assert.equal(result.mobs.length,6);
+ const saved=sim.achievements.defs.find(a=>a.id===result.achievements[0]);
+ assert.equal(saved.name,achievement.name);assert.equal(saved.reward.titleId,result.titles[0]);assert.equal(saved.criteria[0].subject.id,result.mobs[0]);
+ assert.equal(sim.quests.defs.find(q=>q.id===result.quests[0]).givers[0].id,13);
+});
+test('new class and subclass symbols name their owner, with full names when prefix cannot fit',()=>{
+ const {sim}=fixture();sim.classes.defs=[];
+ sim.classes.weaponTypes.push({key:'bow',mainHand:true,defaultHands:2,defaultStyle:'ranged',offHand:'no'},{key:'staff',mainHand:true,defaultHands:2,defaultStyle:'magic',offHand:'no'});
+ const opt={mode:'classes',count:50,seed:9,subclasses:4,autoAbilities:true,dualMode:'auto',skipExisting:true};
+ const rows=nativeRows(sim,'classes',opt),byKey=new Map(rows.map(r=>[r.key,r]));
+ for(const r of rows.filter(r=>r.catalog==='classes'||r.catalog==='subclasses')){
+  const sym=byKey.get(r.patch.symbol.$ref);
+  assert.ok(['Знак: '+r.name,'Символ: '+r.name,r.name].includes(sym.name),sym.name+' vs '+r.name);
+  assert.ok(sym.name.length<=40);
+ }
+});
+test('long achievement names from continuous generation and collisions respect the per-catalog cap',()=>{
+ const {sim,mmos}=fixture();
+ const opt={kind:'questsTurnedIn',count:20,seed:5,level:1,skipExisting:true};
+ // Fill the world with same-seed names so that the allocator must choose
+ // longer natural alternatives under the real 32-character limit.
+ for(let i=0;i<3;i++){
+  const rows=generateData(sim,'achievements',opt);
+  assert.ok(rows.every(r=>r.name.length<=32&&r.name===r.patch.name));
+  const result=commitDataPlan(mmos,prepareDataPlan(mmos,'achievements',rows,opt));
+  assert.equal(result.achievements.length,20);
+ }
+ assert.equal(new Set(sim.achievements.defs.map(d=>d.name)).size,60);
+});

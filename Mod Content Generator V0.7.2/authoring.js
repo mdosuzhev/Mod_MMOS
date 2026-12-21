@@ -79,7 +79,7 @@ function validateBatch(mmos,rows){
  for(const r of rows){
   if(!specs[r.catalog])fail('Неизвестный каталог '+r.catalog);
   requireVerbs(mmos,r.catalog,[r]);walk(r.patch);walk(r.extra);
-  const checkName=(name,cat)=>{if(typeof name!=='string'||!name.trim()||name.length>nameLimit(cat)||cleanName(name)!==name)fail('Недопустимая длина имени '+cat+': '+name);};
+  const checkName=(name,cat)=>{if(typeof name!=='string'||!name.trim()||name.length>nameLimit(cat)||cleanName(name)!==name)fail('Недопустимая длина имени '+cat+' (максимум '+nameLimit(cat)+' знаков): '+name);};
   checkName(r.name,r.catalog);
   const authoredName=r.catalog==='titles'?r.patch.text:r.patch.name;
   if(authoredName!==r.name)fail('Имя в плане расходится с именем записи: '+r.name);

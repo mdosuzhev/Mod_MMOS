@@ -150,7 +150,7 @@ export function generateData(sim,mode,opt){
    if(kind==='craft'){
     const input=selected(sim,'items',a,true),output=selected(sim,'items',b,true);
     if(!['material','gatherable'].includes(input.kind)||!usableItem(input)||!usableItem(output)||input.id===output.id)throw Error('Нужны разные допустимые материал и результат.');
-    extra={recipe:{name:makeName('Изготовление: '+output.name),inputs:[{itemId:input.id,qty:2}],outputItemId:output.id,outputQty:1,requiredLevel:Math.max(level,Math.min(60,output.minLevel||1),...professionSources(sim).filter(s=>s.outputItemId===input.id&&s.activity==='gather').map(s=>s.level)),craftSeconds:4+Math.ceil(level/5),xpReward:5+Math.ceil(level/2)},input:input.name,output:output.name};
+    extra={recipe:{name:makeName(output.name),inputs:[{itemId:input.id,qty:2}],outputItemId:output.id,outputQty:1,requiredLevel:Math.max(level,Math.min(60,output.minLevel||1),...professionSources(sim).filter(s=>s.outputItemId===input.id&&s.activity==='gather').map(s=>s.level)),craftSeconds:4+Math.ceil(level/5),xpReward:5+Math.ceil(level/2)},input:input.name,output:output.name};
    }else extra={gather:{name:makeName('Руда '+stem),requiredLevel:level,gatherSeconds:3+Math.ceil(level/10),respawnSeconds:15+level,xpReward:3+Math.ceil(level/3),yield:1,vendorSellable:true,vendorPrice:Math.max(1,Math.round(level*1.5))}};
   }else if(mode==='quests'){
    const giver=needs(locationByToken(giverList(sim),a),'Выберите существующего выдающего задания (город с функцией заданий или NPC).');
