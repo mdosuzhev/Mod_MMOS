@@ -1,8 +1,9 @@
+import {readGearCurve} from './balance.js';
 import {mobBodyLabels,mobSizeScale,itemFxLabels,weaponFx} from './appearance.js';
 import { normalize } from './generator.js';
 import { nativeRows, levelRows, previousCount } from './batch.js';
 import { dataTabs, dataControls, defaultKind, generateData, definitions, giverList } from './data.js';
-import { prepareDataPlan, prepareBatchPlan, commitDataPlan } from './authoring.js';
+import { prepareDataPlan, prepareBatchPlan, commitDataPlan, repairableGear, prepareGearRepair, commitGearRepair } from './authoring.js';
 let dispose=[];
 export function activate(mmos) {
  const R=mmos.libs.React,h=R.createElement;
@@ -10,7 +11,7 @@ export function activate(mmos) {
  const read=()=>{const v=mmos.save.get();imported=new Set(Array.isArray(v?.imported)?v.imported:[]);};
  read();
  dispose.push(mmos.save.onLoad(value=>{epoch++;imported=new Set(Array.isArray(value?.imported)?value.imported:[]);for(const cb of listeners)cb();}));
- const tabs=[['levelPack','Пакет уровней'],['classes','Классы'],['subclasses','Подклассы'],['abilities','Способности'],['races','Расы'],...dataTabs];
+ const tabs=[['levelPack','Пакет уровней'],['balance','Баланс'],['classes','Классы'],['subclasses','Подклассы'],['abilities','Способности'],['races','Расы'],...dataTabs];
  const roles={tank:'Танк',damage:'Урон',healer:'Лечение',support:'Поддержка'};
  const bounded=(n,min,max,fallback)=>Number.isFinite(Number(n))?Math.max(min,Math.min(max,Math.trunc(Number(n)))):fallback;
  function Window(){
@@ -20,9 +21,10 @@ export function activate(mmos) {
    const [minLevel,setMinLevel]=R.useState(1),[maxLevel,setMaxLevel]=R.useState(10);
    const [dataLevel,setDataLevel]=R.useState(1),[dataLevelMax,setDataLevelMax]=R.useState(1),[quality,setQuality]=R.useState('auto'),[dataKind,setDataKind]=R.useState('default'),[refs,setRefs]=R.useState({});
    const [draft,setDraft]=R.useState(null),[prepared,setPrepared]=R.useState(null),[status,setStatus]=R.useState(''),[confirmed,setConfirmed]=R.useState(false),[busy,setBusy]=R.useState(false);
+   const [repairIds,setRepairIds]=R.useState([]),[installCurve,setInstallCurve]=R.useState(false);
    const busyRef=R.useRef(false);
    const reset=()=>{setDraft(null);setPrepared(null);setConfirmed(false);setStatus('');};
-   R.useEffect(()=>{listeners.add(reset);return()=>listeners.delete(reset);},[]);
+   R.useEffect(()=>{const loaded=()=>{reset();setRepairIds([]);setInstallCurve(false);};listeners.add(loaded);return()=>listeners.delete(loaded);},[]);
    const isData=dataTabs.some(([key])=>key===mode);
    const classes=definitions(mmos.state.sim,'classes');
    const selected=classes.find(c=>String(c.id)===classChoice);
@@ -39,7 +41,7 @@ export function activate(mmos) {
    const signature=JSON.stringify(opt);
    const change=setter=>e=>{setter(e.target.value);reset();};
    const toggle=setter=>e=>{setter(e.target.checked);reset();};
-   const go=next=>{if(next===mode)return;setMode(next);setCount(next==='subclasses'?2:next==='races'||dataTabs.some(([k])=>k===next)?4:6);setClassChoice('all');setDataKind(defaultKind(next));setRefs(next==='mobs'?{a:'random'}:{});if(next==='mobs')setStyle('random');else if(style==='random')setStyle('magic');if(next==='levelPack'){setDataLevel(1);setDataLevelMax(5);}reset();};
+   const go=next=>{if(next===mode)return;setMode(next);setCount(next==='subclasses'?2:next==='races'||dataTabs.some(([k])=>k===next)?4:6);setClassChoice('all');setDataKind(defaultKind(next));setRefs(next==='mobs'?{a:'random'}:{});if(next==='mobs')setStyle('random');else if(style==='random')setStyle('magic');if(next==='levelPack'){setDataLevel(1);setDataLevelMax(5);}if(next==='balance'){setDataLevel(1);setDataLevelMax(60);setRepairIds([]);setInstallCurve(false);}reset();};
    const safe=fn=>{if(busyRef.current)return;busyRef.current=true;setBusy(true);try{fn();}catch(e){setStatus(String(e?.message||e));mmos.log.warn(e);}finally{busyRef.current=false;setBusy(false);}};
    const builder=(o)=>()=>o.mode==='levelPack'?levelRows(mmos.state.sim,o):isData?generateData(mmos.state.sim,o.mode,o):nativeRows(mmos.state.sim,o.mode,o);
    const generate=()=>safe(()=>{
@@ -72,6 +74,28 @@ export function activate(mmos) {
    const visibleRows=prepared?.calibrated||draft?.rows||[];
    const swatch=color=>Number.isInteger(color)?h('span',{style:{display:'inline-block',width:15,height:15,border:'1px solid currentColor',background:'#'+color.toString(16).padStart(6,'0'),verticalAlign:'middle',marginRight:5}}):null;
    const qualityLabel=q=>['Обычная (серая)','Необычная (зелёная)','Редкая (синяя)','Эпическая (фиолетовая)','Легендарная (оранжевая)'][q]||'';
+   if(mode==='balance'){
+    const lo=bounded(dataLevel,1,60,1),hi=Math.max(lo,bounded(dataLevelMax,1,60,60)),items=repairableGear(mmos.state.sim,lo,hi).sort((a,b)=>(a.minLevel||1)-(b.minLevel||1)||a.name.localeCompare(b.name));
+    const curve=readGearCurve(mmos);
+    const chosen=repairIds.filter(id=>items.some(i=>i.id===id));
+    const select=ids=>{setRepairIds(ids);reset();};
+    const planRepair=()=>safe(()=>{setPrepared(null);setConfirmed(false);const p=prepareGearRepair(mmos,chosen,installCurve);setPrepared({...p,epoch,kind:'repair'});setStatus('Проверьте выбранные предметы и настройки перед пересчётом.');});
+    const applyRepair=()=>safe(()=>{if(!prepared||prepared.kind!=='repair'||prepared.epoch!==epoch||!confirmed)throw Error('Повторите проверку и подтверждение.');const p=prepared;setPrepared(null);setConfirmed(false);const notes=commitGearRepair(mmos,p);setStatus(notes.join('\n'));setRepairIds([]);setInstallCurve(false);mmos.ui.toast('Баланс пересчитан','success');});
+    return h('div',{style:{padding:14,overflow:'auto',height:'100%',boxSizing:'border-box',display:'flex',flexDirection:'column',gap:10}},
+     h('div',{style:{display:'flex',gap:6,flexWrap:'wrap'}},...tabs.map(([key,label])=>h('button',{key,onClick:()=>go(key),disabled:key===mode||busy},label))),
+     h('p',null,'Пересчёт характеристик уже существующих вещей по независимой цели. Не удаляет предметы, комплекты, рецепты и связи. Используйте копию сохранения.'),
+     h('p',null,curve?.length?'В мире задана фиксированная кривая ('+curve.length+' точек).':curve===null?'Кривая мира недоступна для чтения.':'Кривая мира не задана: редактор оценивает предметы по соседним вещам.'),
+     h('label',null,h('input',{type:'checkbox',checked:installCurve,disabled:busy||curve===null||typeof mmos.game.setGearCurve!=='function',onChange:e=>{setInstallCurve(e.target.checked);reset();}}),' Установить/заменить кривую всего мира: базовая сила предмета = уровень + 4 (уровни 1–60). Влияет на глобальные игровые оценки и требования к экипировке.'),
+     h('div',{style:{display:'flex',gap:10,flexWrap:'wrap'}},field('Уровень от',dataLevel,1,60,v=>{setDataLevel(v);setRepairIds([]);}),field('Уровень до',dataLevelMax,1,60,v=>{setDataLevelMax(v);setRepairIds([]);}),h('button',{onClick:()=>select(items.map(i=>i.id)),disabled:busy||!items.length},'Выбрать все показанные'),h('button',{onClick:()=>select([]),disabled:busy},'Снять выбор')),
+     h('strong',null,'Выбрано '+chosen.length+' из '+items.length),
+     h('div',{style:{maxHeight:255,overflow:'auto',border:'1px solid currentColor',padding:6}},...items.map(i=>h('label',{key:i.id,style:{display:'block',padding:3}},h('input',{type:'checkbox',disabled:busy,checked:chosen.includes(i.id),onChange:e=>select(e.target.checked?[...chosen,i.id]:chosen.filter(id=>id!==i.id))}),i.name+' · ур. '+(i.minLevel||1)+' · '+qualityLabel(i.quality)+' (#'+i.id+')'))),
+     h('p',null,'Покупные токены, отключённые пакеты, масштабируемые вещи и версии сложности исключены. Выбранные вручную активные вещи могут относиться и к оригинальному контенту.'),
+     h('button',{onClick:planRepair,disabled:busy||(!chosen.length&&!installCurve)},'Проверить баланс'),
+     prepared?.kind==='repair'&&h('div',{style:{border:'1px solid currentColor',padding:8}},h('strong',null,'План: '+prepared.entries.length+' предметов'+(prepared.installCurve?' + замена кривой мира':'')),prepared.installCurve&&h('p',null,'При фиксированной кривой точная цель редкости уточняется штатной шкалой после её установки.'),...prepared.entries.map(e=>h('div',{key:e.id},e.item.name+': '+e.score.toFixed(2)+' → ≈'+e.target.toFixed(2))),
+      h('label',{style:{display:'block'}},h('input',{type:'checkbox',checked:confirmed,onChange:e=>setConfirmed(e.target.checked)}),' Подтверждаю изменение выбранных вещей'+(prepared.installCurve?' и кривой всего мира':'')+'.'),
+      h('button',{disabled:!confirmed||busy,onClick:applyRepair},'Применить баланс')),
+     status&&h('pre',{role:'status',style:{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}},status));
+   }
    const effectLabel=fx=>fx?' · '+(itemFxLabels[fx.kind]||fx.kind):'';
    const gearInfo=(p,look)=>p.kind==='gear'?' · ур. '+p.minLevel+' · '+qualityLabel(p.quality)+effectLabel(look?look.fx:weaponFx(p)):'';
    const appearance=r=>r.patch?.body?h('div',null,swatch(r.patch.color),'Внешность: '+(mobBodyLabels[r.patch.body]||r.patch.body)+' · размер ×'+(r.extra?.sizeScale??mobSizeScale(r.name,r.patch.body)).toFixed(2)+' от стандартного'):r.extra?.pieces?h('ul',null,...r.extra.pieces.map((p,i)=>{const look=r.extra.pieceLooks?.[i];return h('li',{key:i},look&&swatch(look.color),p.name+gearInfo(p,look));})):r.extra?.itemLook||r.patch.kind==='gear'?h('div',null,r.extra?.itemLook&&swatch(r.extra.itemLook.color),r.extra?.itemLook?.model?'Подобрана модель предмета':'Предмет',gearInfo(r.patch,r.extra?.itemLook)):null;

@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.7.3/data.js';
-import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../Mod Content Generator V0.7.3/authoring.js';
-import {recipeRatio} from '../Mod Content Generator V0.7.3/balance.js';
-import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.7.3/batch.js';
-import {fitName,createNameAllocator,nameLimit} from '../Mod Content Generator V0.7.3/names.js';
+import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.7.4/data.js';
+import {prepareDataPlan,prepareBatchPlan,commitDataPlan,prepareGearRepair,commitGearRepair,repairableGear} from '../Mod Content Generator V0.7.4/authoring.js';
+import {recipeRatio} from '../Mod Content Generator V0.7.4/balance.js';
+import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.7.4/batch.js';
+import {fitName,createNameAllocator,nameLimit} from '../Mod Content Generator V0.7.4/names.js';
 function fixture(){
  const sim={unlocks:{},classes:{defs:[{id:1,name:'Танк',armorType:'heavy',availableRoles:['tank'],armamentTypes:['sword']}],weaponTypes:[{key:'sword',mainHand:true,defaultHands:1,offHand:'dualWield',defaultStyle:'melee'}]},abilities:{defs:[{id:2,name:'Коготь',wielder:'mob'},{id:3,name:'Удар',wielder:'player'}]},items:{defs:[{id:4,name:'Руда',kind:'material'},{id:5,name:'Зелье',kind:'consumable'}]},mobDefs:{defs:[{id:6,name:'Волк'}]},mounts:{defs:[{id:7,name:'Лошадь',tier:1,speed:1.3}]},petDefs:{defs:[]},quests:{defs:[]},reputations:{defs:[{id:8,name:'Гильдия'}]},achievements:{defs:[]},titles:{defs:[{id:9,text:'Славный'}]},professions:{defs:[{id:10,name:'Алхимия',recipes:[{id:11,name:'Зелье',requiredLevel:1,outputItemId:5}],gatherables:[]}]},gearSets:{defs:[]},symbols:{defs:[]},races:{defs:[]},settlements:[{id:12,kind:'city',name:'Столица',features:['questGiver']},{id:13,kind:'town',name:'Деревня',features:[]}],npcs:[],mobSpawners:[{id:14,mobDefId:6,x:10,y:15,minLevel:1,maxLevel:5,maxMobs:3}]};
  const game={};let counter=100;let writes=0;
@@ -122,10 +122,10 @@ test('gear level range and chosen rarity, game scaling limited to new IDs',()=>{
  const {sim,mmos}=fixture(),opt={count:3,seed:1,kind:'gear',a:'1',level:5,levelMax:15,quality:'3'};
  const rows=generateData(sim,'items',opt);
  assert.deepEqual(rows.map(r=>r.patch.minLevel),[5,15,6]);assert.ok(rows.every(r=>r.patch.quality===3));
- const fitted=[];mmos.game.fitItemsToTarget=ids=>{fitted.push(...ids);for(const id of ids)mmos.game.updateItem(id,{effects:[{stat:'damage',amount:10}]});return ids.length;};
- mmos.game.gearStrength=()=>({kind:'ok',score:10,target:10,verdict:'balanced'});
+ mmos.game.fitItemsToTarget=()=>{throw Error('adaptive fitter must not run');};
+ mmos.game.gearStrength=id=>({kind:'ok',score:sim.items.defs.find(p=>p.id===id).effects.reduce((n,e)=>n+Math.abs(e.amount),0),target:9999,basis:'gear',verdict:'veryWeak'});
  const r=commitDataPlan(mmos,prepareDataPlan(mmos,'items',rows,opt));
- assert.deepEqual(fitted,r.items);assert.equal(r.balanceNotes.length,3);assert.ok(fitted.every(id=>id>=100));
+ assert.equal(r.items.length,3);assert.equal(r.balanceNotes.length,3);assert.ok(r.balanceNotes.every(n=>n.includes('фикс. цель')));
 });
 test('profession output and input requirements, price ratio and market recalculation',()=>{
  const {sim,mmos}=fixture();
@@ -573,7 +573,7 @@ test('visual plan must still match at commit; model changes invalidate the previ
  mmos.game.previewGearPlan=o=>{const p=original(o);p.cells[0].model='different-prop';return p;};
  assert.throws(()=>commitDataPlan(mmos,plan),/Предпросмотр устарел/);assert.equal(writes(),0);
 });
-import {mobBodyLabels,thematicColor,paletteForName} from '../Mod Content Generator V0.7.3/appearance.js';
+import {mobBodyLabels,thematicColor,paletteForName} from '../Mod Content Generator V0.7.4/appearance.js';
 
 test('observed achievement editor clamps at 32 characters; reject the reported 40-character draft before writes',()=>{
  const {mmos,writes}=fixture(),long='Защитник нового рубежа Пепельного ущелья';
@@ -649,8 +649,8 @@ test('long achievement names from continuous generation and collisions respect t
  assert.equal(new Set(sim.achievements.defs.map(d=>d.name)).size,60);
 });
 
-import {mobSizeScale,weaponFx} from '../Mod Content Generator V0.7.3/appearance.js';
-import {chooseGearQuality,draftGearBudget,draftGearEffects,qualityDropChance} from '../Mod Content Generator V0.7.3/balance.js';
+import {mobSizeScale,weaponFx} from '../Mod Content Generator V0.7.4/appearance.js';
+import {chooseGearQuality,draftGearBudget,draftGearEffects,qualityDropChance} from '../Mod Content Generator V0.7.4/balance.js';
 
 test('mob scales are species-appropriate, varied, deterministic and bound to the engine default',()=>{
  assert.ok(mobSizeScale('Медведь Пламени','bear')>mobSizeScale('Волк Пламени','wolf'));
@@ -750,19 +750,85 @@ test('epic level packs have uniform rarity within sets, FX on hand slots only, a
  for(let q=1;q<=4;q++)assert.ok(qualityDropChance(q)<qualityDropChance(q-1));
 });
 
-test('native fit precedes cosmetics, final meter reports actual power and outliers',()=>{
- const {sim,mmos}=fixture(),opt={count:3,seed:13,kind:'gear',a:'1',level:5,quality:'3'},fitted=[];
- mmos.game.fitItemsToTarget=ids=>{fitted.push(...ids);for(const id of ids){const p=sim.items.defs.find(x=>x.id===id);assert.equal(p.minLevel,5);assert.equal(p.quality,3);assert.equal(p.fx,undefined);mmos.game.updateItem(id,{effects:[{stat:'damage',amount:12}]});}return ids.length;};
- mmos.game.gearStrength=id=>({kind:'ok',score:12,target:10,lo:9,hi:11,verdict:'strong'});
- const r=commitDataPlan(mmos,prepareDataPlan(mmos,'items',generateData(sim,'items',opt),opt));
- assert.deepEqual(fitted,r.items);assert.ok(r.balanceNotes.filter(n=>n.includes('за пределами штатного баланса')).length===3);
+test('adaptive native fit is never called; final meter reports actual power and inability to reach a fixed target',()=>{
+ const {mmos}=fixture(),opt={count:3,seed:13,kind:'gear',a:'1',level:5,quality:'3'};
+ mmos.game.fitItemsToTarget=()=>{throw Error('adaptive fitter called');};
+ mmos.game.gearStrength=id=>({kind:'ok',score:100,target:10,lo:9,hi:11,basis:'gear',verdict:'strong'});
+ const r=commitDataPlan(mmos,prepareDataPlan(mmos,'items',generateData(mmos.state.sim,'items',opt),opt));
+ assert.equal(r.items.length,3);assert.equal(r.balanceNotes.filter(n=>n.includes('за пределами стабильного баланса')).length,3);
 });
 
 test('same-level rarity comparison detects an inverted or tied native gear score without changing old items',()=>{
  const {sim,mmos}=fixture(),opt={count:1,seed:1,kind:'gear',a:'1',level:5,quality:'0'},base=generateData(sim,'items',opt)[0];
  const rows=[0,3,4].map(q=>({...base,catalog:'items',key:'q'+q,name:'Шлем '+['Севера','Сумерек','Пепла','Моря','Снега'][q],patch:{...base.patch,quality:q,name:'Шлем '+['Севера','Сумерек','Пепла','Моря','Снега'][q]}}));
- mmos.game.fitItemsToTarget=ids=>ids.length;
+ mmos.game.fitItemsToTarget=()=>{throw Error('adaptive fitter called');};
  mmos.game.gearStrength=id=>({kind:'ok',score:sim.items.defs.find(p=>p.id===id).quality===3?9:10,target:10,lo:9,hi:11,verdict:'balanced'});
  const r=commitDataPlan(mmos,prepareBatchPlan(mmos,rows,()=>rows));
  assert.equal(r.items.length,3);assert.equal(r.balanceNotes.filter(n=>n.includes('но сила не выше')).length,2);
+});
+
+import {defaultGearCurve,stableGearTarget,acceptablePower} from '../Mod Content Generator V0.7.4/balance.js';
+const syntheticScore=p=>(p.effects||[]).reduce((n,e)=>n+e.amount*(e.stat==='maxHealth'?.1:1),0);
+function mockRunawayMeter(mmos){
+ const {sim}=mmos.state;
+ mmos.game.fitItemsToTarget=()=>{throw Error('feedback loop: adaptive fit must never run');};
+ mmos.game.gearStrength=id=>{
+  const p=sim.items.defs.find(i=>i.id===id);if(!p)return null;
+  const score=syntheticScore(p),curve=sim.tuning?.gearCurve;
+  const target=curve?.length?stableGearTarget(p,curve,null).power:4018.2+sim.items.defs.length*100;
+  return {kind:'ok',score,target,lo:target*.95,hi:target*1.05,basis:curve?.length?'set':'gear',verdict:score<target*.95?'veryWeak':score>target*1.05?'veryStrong':'balanced'};
+ };
+}
+
+test('reported screenshot: independent 16-level target ignores inflated peer target and repairs crossbow in place',()=>{
+ const {sim,mmos,writes}=fixture();sim.tuning={gearCurve:[]};
+ const crossbow={id:99,name:'Арбалет Серого пика',kind:'gear',slot:'weapon',armamentType:'crossbow',twoHanded:true,minLevel:16,quality:2,model:'crossbow',classIds:[1],setId:42,effects:[{stat:'damage',amount:1498},{stat:'maxHealth',amount:642}]};
+ sim.items.defs.push(crossbow);mockRunawayMeter(mmos);
+ const plan=prepareGearRepair(mmos,[99],false);
+ assert.equal(plan.entries[0].score,1562.2);assert.equal(plan.entries[0].target,24.8);assert.equal(writes(),0);
+ const notes=commitGearRepair(mmos,plan);
+ const result=sim.items.defs.find(i=>i.id===99);
+ assert.ok(acceptablePower(syntheticScore(result),24.8));assert.ok(result.effects[0].amount<40);assert.equal(result.setId,42);assert.equal(result.model,'crossbow');
+ assert.deepEqual(result.classIds,[1]);assert.deepEqual(sim.tuning.gearCurve,[]);assert.ok(notes[0].includes('1562.20'));
+});
+
+test('repeated level batches cannot compound power with a polluted adaptive target',()=>{
+ const {sim,mmos}=fixture();sim.tuning={gearCurve:[]};mockRunawayMeter(mmos);
+ for(let seed=1;seed<=4;seed++){
+  const opt={seed,level:15,levelMax:20,quality:'4',skipExisting:true,giver:'none'},builder=()=>levelRows(sim,opt);
+  const plan=prepareBatchPlan(mmos,builder(),builder),result=commitDataPlan(mmos,plan);
+  for(const p of sim.items.defs.filter(i=>result.items.includes(i.id)&&i.kind==='gear')){
+   assert.ok(acceptablePower(syntheticScore(p),stableGearTarget(p,[],null).power),JSON.stringify(p));
+   assert.ok(syntheticScore(p)<40);
+  }
+ }
+ assert.deepEqual(sim.tuning.gearCurve,[]);
+});
+
+test('explicit curve installation and selected repair preserve all unselected records; stale plans fail',()=>{
+ const {sim,mmos}=fixture();sim.tuning={gearCurve:[]};mockRunawayMeter(mmos);
+ const gear={kind:'gear',slot:'weapon',armamentType:'sword',quality:0,minLevel:16,effects:[{stat:'damage',amount:1498}]};
+ sim.items.defs.push({id:98,name:'Old sword',...structuredClone(gear)},{id:99,name:'Other sword',...structuredClone(gear)},{id:97,name:'Scaling',...structuredClone(gear),scalesWithLevel:true});
+ mmos.game.setGearCurve=c=>{sim.tuning.gearCurve=structuredClone(c);};
+ assert.ok(!repairableGear(sim).some(i=>i.id===97));
+ const p=prepareGearRepair(mmos,[98],true);
+ assert.deepEqual(sim.tuning.gearCurve,[]);
+ commitGearRepair(mmos,p);
+ assert.deepEqual(sim.tuning.gearCurve,defaultGearCurve());assert.equal(sim.items.defs.find(i=>i.id===98).effects[0].amount,20);
+ assert.equal(sim.items.defs.find(i=>i.id===99).effects[0].amount,1498);
+ assert.throws(()=>commitGearRepair(mmos,p),/устарел/);
+});
+
+test('changed explicit curve invalidates generation preview; failed repair restores selected gear and curve',()=>{
+ const {sim,mmos,writes}=fixture();sim.tuning={gearCurve:[]};mockRunawayMeter(mmos);
+ const opt={count:1,seed:9,kind:'gear',a:'1',level:16,quality:'0'},rows=generateData(sim,'items',opt);
+ const plan=prepareDataPlan(mmos,'items',rows,opt);
+ sim.tuning.gearCurve=defaultGearCurve();
+ assert.throws(()=>commitDataPlan(mmos,plan),/устарел/);assert.equal(writes(),0);
+ sim.tuning.gearCurve=[];
+ sim.items.defs.push({id:98,name:'Old sword',kind:'gear',quality:0, minLevel:16,effects:[{stat:'damage',amount:1498}]});
+ mmos.game.setGearCurve=c=>{sim.tuning.gearCurve=structuredClone(c);};
+ const old=structuredClone(sim),repair=prepareGearRepair(mmos,[98],true),update=mmos.game.updateItem;
+ mmos.game.updateItem=(id,p)=>{update(id,p);if(p.effects?.[0]?.amount!==1498)throw Error('test failure');};
+ assert.throws(()=>commitGearRepair(mmos,repair),/восстановлены/);assert.deepEqual(sim,old);
 });

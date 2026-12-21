@@ -5,7 +5,7 @@ import {nameLimit,cleanName} from './names.js';
 // No gameplay mutation until commitDataPlan; only newly allocated definitions are edited.
 import { definitions, rawDefinitions, generateData } from './data.js';
 import { expandDataRows } from './batch.js';
-import { adjustRecipe, recipeRatio } from './balance.js';
+import { adjustRecipe, recipeRatio, readGearCurve, readGearMeter, stableGearTarget, defaultGearCurve, scaleGearRows, acceptablePower } from './balance.js';
 const ordered=x=>Array.isArray(x)?x.map(ordered):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,ordered(x[k])])):x;
 const fingerprint=x=>JSON.stringify(ordered(x));
 const nameOf=d=>d.name??d.text;
@@ -41,10 +41,11 @@ export function prepareDataPlan(mmos,mode,rows,opt){
  requireVerbs(mmos,mode,rows);uniqueNames(mmos,mode,rows);
  const notes=[];
  const calibrated=rows.map(row=>{if(!row.extra.recipe)return row;const output=byId(mmos,'items',row.extra.recipe.outputItemId);const r=adjustRecipe(mmos.game,row.extra.recipe,output?.kind==='gear'?1:Math.max(1,Math.min(4,output?.stackSize||1)));notes.push(row.name+': '+r.note);return {...row,extra:{...row.extra,recipe:r.recipe}};});
- if(rows.some(r=>r.patch.kind==='gear'||r.extra.pieces))notes.push(typeof mmos.game.fitItemsToTarget==='function'?'Экипировка: после создания штатная подгонка к уровню и редкости.':'Экипировка: штатная подгонка недоступна, баланс не подтверждён.');
+
  const batch=expandDataRows(mode,calibrated,mmos.state.sim,opt);validateBatch(mmos,batch);
  const appearance=prepareAppearance(mmos,batch,definitions(mmos.state.sim,'items'));
- return {mode,opt,rows,calibrated:appearance.rows,notes:[...notes,...appearance.notes],signature:fingerprint(appearance.rows),kind:'authoring'};
+ const curve=gearPlanCurve(mmos,appearance.rows);
+ return {mode,opt,rows,calibrated:appearance.rows,curve,notes:[...notes,...gearPlanNotes(appearance.rows,curve),...appearance.notes],signature:fingerprint([appearance.rows,curve]),kind:'authoring'};
 }
 // Compare authored fields without requiring optional zero/empty defaults to be stored.
 function diffs(actual,expected,path=''){
@@ -108,15 +109,111 @@ export function prepareBatchPlan(mmos,rows,build,notes=[]){
  const fresh=build();if(fingerprint(fresh)!==fingerprint(rows))fail('Игровые зависимости или параметры изменились. Сгенерируйте снова.');
  validateBatch(mmos,rows);
  const appearance=prepareAppearance(mmos,rows,definitions(mmos.state.sim,'items'));
- return {kind:'authoring',mode:'batch',rows,calibrated:appearance.rows,build,baseNotes:notes,notes:[...notes,...appearance.notes],signature:fingerprint(appearance.rows)};
+ const curve=gearPlanCurve(mmos,appearance.rows);
+ return {kind:'authoring',mode:'batch',rows,calibrated:appearance.rows,curve,build,baseNotes:notes,notes:[...notes,...gearPlanNotes(appearance.rows,curve),...appearance.notes],signature:fingerprint([appearance.rows,curve])};
 }
 export function commitDataPlan(mmos,prepared){
  const {mode,rows,opt}=prepared;
  const current=mode==='batch'?prepareBatchPlan(mmos,rows,prepared.build,prepared.baseNotes||[]):prepareDataPlan(mmos,mode,rows,opt);
  if(current.signature!==prepared.signature)fail('Предпросмотр устарел, выполните проверку повторно.');
- return commitRows(mmos,current.calibrated);
+ return commitRows(mmos,current.calibrated,current.curve);
 }
-function commitRows(mmos,rows){
+function hasGear(rows){return rows.some(r=>r.patch.kind==='gear'||r.extra?.pieces?.length);}
+function gearPlanCurve(mmos,rows){return hasGear(rows)?readGearCurve(mmos):null;}
+function gearPlanNotes(rows,curve){
+ if(!hasGear(rows))return [];
+ return [curve?.length?'Экипировка: используется заданная кривая мира; сила не зависит от соседних предметов.':'Экипировка: независимая цель (уровень + 4) × редкость. Адаптивная шкала редактора не используется для подгонки; при необходимости установите кривую во вкладке «Баланс».'];
+}
+function gearIdentity(item){
+ const {effects,vendorPrice,...rest}=JSON.parse(JSON.stringify(item));
+ return item.vendorPriceAuto?rest:{...rest,vendorPrice};
+}
+function writeGearEffects(mmos,id,effects,identity,label){
+ const result=mmos.game.updateItem(id,{effects});
+ if(result?.droppedClassIds?.length)fail('При балансировке снято ограничение класса: '+label);
+ const actual=byId(mmos,'items',id);verify(actual,identity,label+' — параметры после балансировки');
+ const stats=actual.effects||[];
+ if(stats.some(e=>!Number.isFinite(e.amount)))fail('Игра вернула недопустимые характеристики: '+label);
+ // The editor may snap amounts to a grid. The stat types, not exact
+ // decimal values, must survive the operation.
+ if(stats.length!==effects.length||effects.some(e=>!stats.some(a=>a.stat===e.stat&&Math.sign(a.amount)===Math.sign(e.amount))))
+  fail('Игра изменила набор характеристик: '+label);
+ return stats;
+}
+function calibrateGear(mmos,id,curve){
+ const item=byId(mmos,'items',id);
+ if(!item)fail('Предмет не найден для балансировки.');
+ let meter=readGearMeter(mmos.game,id);
+ const target=stableGearTarget(item,curve,meter);
+ if(!meter||meter.score<=0||!item.effects?.length)return {target,confirmed:false};
+ const identity=gearIdentity(item);
+ let best=JSON.parse(JSON.stringify(item.effects)),bestError=Math.abs(meter.score-target.power),current=best;
+ // Bounded corrections using ONLY the measured score, never the adaptive target.
+ // Start from the best observed grid-rounded result, not cumulative peer growth.
+ for(let i=0;i<4&&!acceptablePower(meter.score,target.power);i++){
+  const ratio=target.power/meter.score;
+  if(!Number.isFinite(ratio)||ratio<=0)break;
+  const next=scaleGearRows(current,ratio);
+  if(fingerprint(next)===fingerprint(current))break;
+  current=writeGearEffects(mmos,id,next,identity,item.name);
+  const updated=readGearMeter(mmos.game,id);
+  if(!updated||updated.score<=0)break;
+  meter=updated;
+  const error=Math.abs(meter.score-target.power);
+  if(error<bestError){best=JSON.parse(JSON.stringify(current));bestError=error;}
+  else break;
+ }
+ if(fingerprint(byId(mmos,'items',id).effects)!==fingerprint(best))writeGearEffects(mmos,id,best,identity,item.name);
+ return {target,confirmed:acceptablePower(readGearMeter(mmos.game,id)?.score,target.power)};
+}
+export function repairableGear(sim,low=1,high=60){
+ return definitions(sim,'items').filter(i=>i.kind==='gear'&&!i.shopToken&&!i.difficultyTier&&!i.scalesWithLevel&&i.effects?.length&&Number(i.minLevel||1)>=low&&Number(i.minLevel||1)<=high);
+}
+export function prepareGearRepair(mmos,ids,installCurve=false){
+ const oldCurve=readGearCurve(mmos),items=repairableGear(mmos.state.sim,1,10000),selected=[...new Set(ids)].sort((a,b)=>a-b);
+ if(!selected.length&&!installCurve)fail('Выберите предметы или установку кривой.');
+ if(installCurve&&(oldCurve===null||typeof mmos.game.setGearCurve!=='function'))fail('API не позволяет безопасно прочитать и заменить кривую мира.');
+ if(selected.length&&(typeof mmos.game.updateItem!=='function'||typeof mmos.game.gearStrength!=='function'))fail('API не позволяет безопасно пересчитать предметы.');
+ const curve=installCurve?defaultGearCurve():oldCurve;
+ const entries=selected.map(id=>{
+  const item=items.find(i=>i.id===id);if(!item)fail('Предмет недоступен для обычной балансировки: #'+id);
+  const meter=readGearMeter(mmos.game,id);if(!meter||meter.score<=0)fail('Не удалось измерить силу: '+item.name);
+  // When replacing the curve, the old meter target is not the future target.
+  return {id,item:JSON.parse(JSON.stringify(item)),score:meter.score,target:stableGearTarget(item,curve,installCurve?null:meter).power};
+ });
+ return {ids:selected,installCurve,oldCurve,curve,entries,signature:fingerprint([oldCurve,curve,entries])};
+}
+export function commitGearRepair(mmos,plan){
+ const fresh=prepareGearRepair(mmos,plan.ids,plan.installCurve);
+ if(fresh.signature!==plan.signature)fail('План балансировки устарел. Повторите проверку.');
+ const changed=[],notes=[];let curveChanged=false;
+ try{
+  if(plan.installCurve){
+   curveChanged=true;mmos.game.setGearCurve(plan.curve);
+   if(fingerprint(readGearCurve(mmos))!==fingerprint(plan.curve))fail('Игра не подтвердила фиксированную кривую.');
+   notes.push('Установлена независимая кривая уровня 1–60 для всего мира.');
+  }
+  for(const e of plan.entries){
+   changed.push(e);
+   const {target}=calibrateGear(mmos,e.id,plan.curve);
+   const score=readGearMeter(mmos.game,e.id)?.score;
+   if(!Number.isFinite(score))fail('Не удалось подтвердить силу: '+e.item.name);
+   notes.push(e.item.name+': '+e.score.toFixed(2)+' → '+score.toFixed(2)+' (цель '+target.power.toFixed(2)+')'+(!acceptablePower(score,target.power)?' — проверьте округление/нестатовые бонусы.':''));
+  }
+  return notes;
+ }catch(error){
+  const leftovers=[];
+  for(const e of [...changed].reverse()){
+   try{
+    mmos.game.updateItem(e.id,{effects:e.item.effects});
+    const actual=byId(mmos,'items',e.id);verify(actual,gearIdentity(e.item),e.item.name);verify(actual,{effects:e.item.effects},e.item.name);
+   }catch{leftovers.push(e.item.name);}
+  }
+  if(curveChanged)try{mmos.game.setGearCurve(plan.oldCurve);if(fingerprint(readGearCurve(mmos))!==fingerprint(plan.oldCurve))throw Error();}catch{leftovers.push('кривая мира');}
+  throw Error(String(error?.message||error)+(leftovers.length?'\nНе подтверждён откат: '+leftovers.join(', ')+'. Проверьте копию сохранения.':'\nПрежняя кривая и изменённые характеристики восстановлены.'));
+ }
+}
+function commitRows(mmos,rows,curve){
  const created=[],results={},balanceNotes=[],ids=new Map(),newGear=[];
  function resolve(x){if(!x||typeof x!=='object')return x;if(x.$ref){if(!ids.has(x.$ref))fail('Не создана зависимость '+x.$ref);return x.prefix?x.prefix+ids.get(x.$ref):ids.get(x.$ref);}if(Array.isArray(x))return x.map(resolve);return Object.fromEntries(Object.entries(x).map(([k,v])=>[k,resolve(v)]));}
  function track(catalog,id){
@@ -186,12 +283,8 @@ function commitRows(mmos,rows){
   // Verify authored mechanics before applying optional presentation fields.
   verify(byId(mmos,'items',id),p,p.name);
   if(p.kind==='gear'){
-   const fitted=typeof mmos.game.fitItemsToTarget==='function';
-   if(fitted){
-    mmos.game.fitItemsToTarget([id]);
-    const {effects,...identity}=p;verify(byId(mmos,'items',id),identity,p.name);
-   }
-   newGear.push({id,fitted});
+   const calibration=calibrateGear(mmos,id,curve);
+   newGear.push({id,...calibration});
   }
   applyItemLook(id,look);
   applyWeaponFx(id,look);
@@ -285,17 +378,18 @@ function commitRows(mmos,rows){
   // comparable newly authored pieces; never inflate stats past the game curve
   // or silently rebalance the player's pre-existing gear.
   const comparable=new Map();
-  for(const {id,fitted} of newGear){
+  for(const {id,target} of newGear){
    const item=byId(mmos,'items',id);if(!item)fail('Предмет исчез до итоговой проверки баланса.');
-   let power;
-   try{power=mmos.game.gearStrength?.(id);}catch{/* Optional meter failure is reported below, not a reason to delete the world bundle. */}
-   if(power?.kind==='ok'&&Number.isFinite(power.score)&&Number.isFinite(power.target)){
-    const outside=power.verdict!=='balanced'||(Number.isFinite(power.lo)&&power.score<power.lo-1e-6)||(Number.isFinite(power.hi)&&power.score>power.hi+1e-6);
-    balanceNotes.push(item.name+': '+power.score.toFixed(2)+' / '+power.target.toFixed(2)+' ('+power.verdict+')'+(outside?' — ВНИМАНИЕ: за пределами штатного баланса, проверьте статы.':'')+(!fitted?' — штатная подгонка недоступна.':''));
+   const power=readGearMeter(mmos.game,id);
+   if(power){
+    const outside=!acceptablePower(power.score,target.power);
+    const live=Number.isFinite(power.target)?' · ориентир редактора '+power.target.toFixed(2)+' ('+power.verdict+')':'';
+    const adaptive=target.source!=='set'&&Number.isFinite(power.target)&&!acceptablePower(power.target,target.power);
+    balanceNotes.push(item.name+': '+power.score.toFixed(2)+' / фикс. цель '+target.power.toFixed(2)+live+(outside?' — ВНИМАНИЕ: за пределами стабильного баланса, проверьте статы.':'')+(adaptive?' — адаптивная шкала отличается; вкладка «Баланс» позволяет установить кривую.':''));
     const key=fingerprint([item.minLevel,item.slot,item.armorType??null,item.armamentType??null,!!item.twoHanded,item.classIds??null,item.subclassIds??null]);
     if(!comparable.has(key))comparable.set(key,[]);
     comparable.get(key).push({name:item.name,quality:item.quality,score:power.score});
-   }else balanceNotes.push(item.name+': '+(fitted?'штатная подгонка вызвана, но шкала силы недоступна.':'черновые статы; штатная подгонка и проверка силы недоступны.'));
+   }else balanceNotes.push(item.name+': черновые статы; шкала силы недоступна, точный баланс не подтверждён.');
   }
   for(const group of comparable.values()){
    const ordered=group.sort((a,b)=>a.quality-b.quality||b.score-a.score);
