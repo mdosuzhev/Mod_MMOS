@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateClasses,normalize,generateStandaloneAbilities,generateSubclassDrafts,generateRaces} from '../Mod Content Generator V0.7.4/generator.js';
-import {prepareImport,checkPlan,prepareAbilities,prepareSubclasses,prepareRaces} from '../Mod Content Generator V0.7.4/pack.js';
+import {generateClasses,normalize,generateStandaloneAbilities,generateSubclassDrafts,generateRaces} from '../Mod Content Generator V0.8.0/generator.js';
+import {prepareImport,checkPlan,prepareAbilities,prepareSubclasses,prepareRaces} from '../Mod Content Generator V0.8.0/pack.js';
 
 test('seed deterministic, options hard bounded, unique names and ability ownership',()=>{
  assert.deepEqual(normalize(99,-20,9),{count:50,seed:0,subclasses:4});

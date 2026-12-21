@@ -1,3 +1,4 @@
+import {buildSpatialDraft,prepareSpatial,commitSpatial} from './worldgen.js';
 import {readGearCurve} from './balance.js';
 import {mobBodyLabels,mobSizeScale,itemFxLabels,weaponFx} from './appearance.js';
 import { normalize } from './generator.js';
@@ -11,7 +12,7 @@ export function activate(mmos) {
  const read=()=>{const v=mmos.save.get();imported=new Set(Array.isArray(v?.imported)?v.imported:[]);};
  read();
  dispose.push(mmos.save.onLoad(value=>{epoch++;imported=new Set(Array.isArray(value?.imported)?value.imported:[]);for(const cb of listeners)cb();}));
- const tabs=[['levelPack','Пакет уровней'],['balance','Баланс'],['classes','Классы'],['subclasses','Подклассы'],['abilities','Способности'],['races','Расы'],...dataTabs];
+ const tabs=[['levelPack','Пакет уровней'],['zone','Зоны'],['dungeon','Подземелья'],['raid','Рейды'],['arena','PvP-арены'],['balance','Баланс'],['classes','Классы'],['subclasses','Подклассы'],['abilities','Способности'],['races','Расы'],...dataTabs];
  const roles={tank:'Танк',damage:'Урон',healer:'Лечение',support:'Поддержка'};
  const bounded=(n,min,max,fallback)=>Number.isFinite(Number(n))?Math.max(min,Math.min(max,Math.trunc(Number(n)))):fallback;
  function Window(){
@@ -22,8 +23,9 @@ export function activate(mmos) {
    const [dataLevel,setDataLevel]=R.useState(1),[dataLevelMax,setDataLevelMax]=R.useState(1),[quality,setQuality]=R.useState('auto'),[dataKind,setDataKind]=R.useState('default'),[refs,setRefs]=R.useState({});
    const [draft,setDraft]=R.useState(null),[prepared,setPrepared]=R.useState(null),[status,setStatus]=R.useState(''),[confirmed,setConfirmed]=R.useState(false),[busy,setBusy]=R.useState(false);
    const [repairIds,setRepairIds]=R.useState([]),[installCurve,setInstallCurve]=R.useState(false);
+   const [zoneSize,setZoneSize]=R.useState(24),[zonePvp,setZonePvp]=R.useState(false),[spatialRaw,setSpatialRaw]=R.useState('');
    const busyRef=R.useRef(false);
-   const reset=()=>{setDraft(null);setPrepared(null);setConfirmed(false);setStatus('');};
+   const reset=()=>{setDraft(null);setPrepared(null);setConfirmed(false);setStatus('');setSpatialRaw('');};
    R.useEffect(()=>{const loaded=()=>{reset();setRepairIds([]);setInstallCurve(false);};listeners.add(loaded);return()=>listeners.delete(loaded);},[]);
    const isData=dataTabs.some(([key])=>key===mode);
    const classes=definitions(mmos.state.sim,'classes');
@@ -41,7 +43,7 @@ export function activate(mmos) {
    const signature=JSON.stringify(opt);
    const change=setter=>e=>{setter(e.target.value);reset();};
    const toggle=setter=>e=>{setter(e.target.checked);reset();};
-   const go=next=>{if(next===mode)return;setMode(next);setCount(next==='subclasses'?2:next==='races'||dataTabs.some(([k])=>k===next)?4:6);setClassChoice('all');setDataKind(defaultKind(next));setRefs(next==='mobs'?{a:'random'}:{});if(next==='mobs')setStyle('random');else if(style==='random')setStyle('magic');if(next==='levelPack'){setDataLevel(1);setDataLevelMax(5);}if(next==='balance'){setDataLevel(1);setDataLevelMax(60);setRepairIds([]);setInstallCurve(false);}reset();};
+   const go=next=>{if(next===mode)return;setMode(next);setCount(next==='subclasses'?2:next==='races'||dataTabs.some(([k])=>k===next)?4:6);setClassChoice('all');setDataKind(defaultKind(next));setRefs(next==='mobs'?{a:'random'}:{});if(next==='mobs')setStyle('random');else if(style==='random')setStyle('magic');if(next==='levelPack'){setDataLevel(1);setDataLevelMax(5);}if(['zone','dungeon','raid','arena'].includes(next)){setCount(1);setDataLevel(1);setDataLevelMax(5);setZonePvp(false);}if(next==='balance'){setDataLevel(1);setDataLevelMax(60);setRepairIds([]);setInstallCurve(false);}reset();};
    const safe=fn=>{if(busyRef.current)return;busyRef.current=true;setBusy(true);try{fn();}catch(e){setStatus(String(e?.message||e));mmos.log.warn(e);}finally{busyRef.current=false;setBusy(false);}};
    const builder=(o)=>()=>o.mode==='levelPack'?levelRows(mmos.state.sim,o):isData?generateData(mmos.state.sim,o.mode,o):nativeRows(mmos.state.sim,o.mode,o);
    const generate=()=>safe(()=>{
@@ -74,6 +76,38 @@ export function activate(mmos) {
    const visibleRows=prepared?.calibrated||draft?.rows||[];
    const swatch=color=>Number.isInteger(color)?h('span',{style:{display:'inline-block',width:15,height:15,border:'1px solid currentColor',background:'#'+color.toString(16).padStart(6,'0'),verticalAlign:'middle',marginRight:5}}):null;
    const qualityLabel=q=>['Обычная (серая)','Необычная (зелёная)','Редкая (синяя)','Эпическая (фиолетовая)','Легендарная (оранжевая)'][q]||'';
+   if(['zone','dungeon','raid','arena'].includes(mode)){
+    const opt={kind:mode,seed:o.seed,count:bounded(count,1,mode==='zone'?4:3,1),level:bounded(dataLevel,1,60,1),levelMax:Math.max(bounded(dataLevel,1,60,1),bounded(dataLevelMax,1,60,5)),zoneSize:bounded(zoneSize,12,60,24),pvp:mode==='zone'&&zonePvp};
+    const generateSpatial=()=>safe(()=>{reset();const d=buildSpatialDraft(mmos,opt);setDraft({spatial:d,epoch});setStatus('План построен без записи в мир.');});
+    const validateSpatial=()=>safe(()=>{setPrepared(null);setConfirmed(false);if(!draft?.spatial||draft.epoch!==epoch)throw Error('Сгенерируйте план заново.');const p=prepareSpatial(mmos,draft.spatial);setPrepared({...p,epoch,kind:'spatial'});setSpatialRaw(p.raw||'');setStatus('Границы, геометрия и связи проверены'+(p.raw?' штатным планировщиком импорта.':'.'));});
+    const createSpatial=()=>safe(()=>{if(!prepared||prepared.kind!=='spatial'||prepared.epoch!==epoch||!confirmed)throw Error('Повторите проверку и подтверждение.');const p=prepared;setPrepared(null);setConfirmed(false);const result=commitSpatial(mmos,p);setSpatialRaw(result.raw||'');setStatus('Подтверждено: '+result.count+'. '+result.notes);mmos.ui.toast(result.kind==='zone'?'Зоны созданы':result.kind==='arena'?'Арены созданы':'Шаблоны проверены', 'success');});
+    const mini=(row)=>{
+     const children=[],palette={0:'#24282b',1:'#879a74',7:'#b3a68a',8:'#56535d'};
+     if(row.kind==='zone'){
+      const {rect}=row,marks=[...row.camps.map(p=>({...p,c:'#b43532'})),...row.nodes.map(p=>({...p,c:'#389c54'})),{...row.settlement,c:'#e6c068'}];
+      children.push(h('rect',{key:'land',x:0,y:0,width:rect.w,height:rect.h,fill:'#89996e',stroke:'#32452d',strokeWidth:.35}));
+      marks.forEach((p,i)=>children.push(h('circle',{key:i,cx:p.x-rect.x,cy:p.y-rect.y,r:.7,fill:p.c,stroke:'#222',strokeWidth:.15})));
+      return h('svg',{viewBox:'0 0 '+rect.w+' '+rect.h,width:240,height:200,style:{background:'#eee'}},...children);
+     }
+     const b=row.blueprint;
+     for(let y=0;y<b.height;y++)for(let x=0;x<b.width;){const k=b.ground[y*b.width+x];let end=x+1;while(end<b.width&&b.ground[y*b.width+end]===k)end++;children.push(h('rect',{key:y+'-'+x,x,y,width:end-x,height:1,fill:palette[k]||'#b0b0b0'}));x=end;}
+     const marks=row.kind==='arena'?row.spawns.map((p,i)=>({...p,c:i?'#df6e57':'#63a9ec',label:String(i+1)})):[{...b.entrance,c:'#4ba86e',label:'В'},...b.spawners.map(p=>({...p,c:p.isBoss?'#bd5bd2':'#c95b45',label:p.isBoss?'Б':''})),{...b.exit,c:'#e5bf63',label:'X'}];
+     marks.forEach((p,i)=>{children.push(h('circle',{key:'m'+i,cx:p.x+.15,cy:p.y+.15,r:row.kind==='raid'?1.1:.7,fill:p.c,stroke:'#222',strokeWidth:.12}));if(p.label)children.push(h('text',{key:'t'+i,x:p.x+.15,y:p.y+.48,fontSize:row.kind==='raid'?1.4:1,textAnchor:'middle',fill:'#fff'},p.label));});
+     return h('svg',{viewBox:'0 0 '+b.width+' '+b.height,width:240,height:220},...children);
+    };
+    const focus=p=>typeof mmos.game.focusWorld==='function'&&h('button',{onClick:()=>mmos.game.focusWorld(p.x,p.y)},'К точке');
+    return h('div',{style:{padding:14,overflow:'auto',height:'100%',boxSizing:'border-box',display:'flex',flexDirection:'column',gap:10}},
+     h('div',{style:{display:'flex',gap:6,flexWrap:'wrap'}},...tabs.map(([key,label])=>h('button',{key,onClick:()=>go(key),disabled:key===mode||busy},label))),
+     h('div',{style:{display:'flex',gap:10,flexWrap:'wrap'}},field('Количество',count,1,mode==='zone'?4:3,setCount),field('Seed',seed,0,4294967295,setSeed),h('button',{onClick:()=>{setSeed((Math.imul(o.seed,1664525)+1013904223)>>>0);reset();}},'Новое зерно'),mode!=='arena'&&field('Уровень от',dataLevel,1,60,setDataLevel),mode!=='arena'&&field('Уровень до',dataLevelMax,1,60,setDataLevelMax),mode==='zone'&&field('Сторона зоны, клетки',zoneSize,12,60,setZoneSize)),
+     mode==='zone'&&h('label',null,h('input',{type:'checkbox',checked:zonePvp,onChange:toggle(setZonePvp)}),' Открытый PvP в новых зонах'),
+     h('p',null,mode==='zone'?'Создаются только свободные прямоугольные зоны на материке. Лагеря, ресурсы и поселение предложены как точки для ручного размещения.':mode==='arena'?'Симметричная закрытая карта с двумя командами. Плейлист и запуск — вручную.':'Связанные комнаты, коридоры, боссы и добыча. Нужен активный контент выбранного уровня. Порталы размещаются отдельно штатным инструментом.'),
+     h('div',{style:{display:'flex',gap:10}},h('button',{disabled:busy,onClick:generateSpatial},'Сгенерировать'),h('button',{disabled:busy||!draft?.spatial,onClick:validateSpatial},'Проверить в игре')),
+     ...(draft?.spatial?.rows||[]).map((row,i)=>h('details',{key:i,open:true},h('summary',null,row.name+(row.kind==='zone'?' · ур. '+row.minLevel+'–'+row.maxLevel:row.kind==='arena'?' · 2 команды':' · ур. '+row.minLevel+' · '+row.recommendedParty+' игроков')),
+      h('div',{style:{display:'flex',gap:12,alignItems:'flex-start',flexWrap:'wrap'}},mini(row),row.kind==='zone'?h('div',null,h('p',null,'Границы: '+row.rect.x+', '+row.rect.y+' · '+row.rect.w+'×'+row.rect.h),h('p',null,'Поселение: '+row.settlement.x+', '+row.settlement.y,' ',focus(row.settlement)),h('strong',null,'Лагеря — '+row.camps.length),...row.camps.map((c,j)=>h('div',{key:'c'+j},c.name+' · ур. '+c.minLevel+'–'+c.maxLevel+' · '+c.x+', '+c.y,' ',focus(c))),h('strong',null,'Узлы — '+row.nodes.length),...row.nodes.map((n,j)=>h('div',{key:'g'+j},n.name+' · '+n.x+', '+n.y,' ',focus(n)))):h('div',null,h('p',null,row.blueprint.width+' × '+row.blueprint.height+' · '+row.wallTheme),row.kind==='arena'?h('p',null,'Две зеркальные точки появления.'):h('div',null,h('p',null,'Боссы: '+row.blueprint.bossOrder.length+' · лагеря: '+row.blueprint.spawners.length),...row.blueprint.spawners.map(s=>h('div',{key:s.id},(s.isBoss?'Босс: ':'Мобы: ')+(definitions(mmos.state.sim,'mobs').find(m=>m.id===s.mobDefId)?.name||'#'+s.mobDefId)+' · ур. '+s.minLevel+' · добыча '+s.dropTable.length))))))),
+     prepared?.kind==='spatial'&&h('div',{style:{border:'1px solid currentColor',padding:8}},h('label',null,h('input',{type:'checkbox',checked:confirmed,onChange:e=>setConfirmed(e.target.checked)}),' Подтверждаю создание новых зон/карт или импорт шаблонов.'),h('button',{disabled:!confirmed||busy,onClick:createSpatial},'Создать в игре')),
+     spatialRaw&&h('details',null,h('summary',null,'Проверенный JSON Content Pack (для ручного импорта при необходимости)'),h('textarea',{readOnly:true,value:spatialRaw,rows:6,style:{width:'100%'},onFocus:e=>e.target.select()})),
+     status&&h('pre',{role:'status',style:{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}},status));
+   }
    if(mode==='balance'){
     const lo=bounded(dataLevel,1,60,1),hi=Math.max(lo,bounded(dataLevelMax,1,60,60)),items=repairableGear(mmos.state.sim,lo,hi).sort((a,b)=>(a.minLevel||1)-(b.minLevel||1)||a.name.localeCompare(b.name));
     const curve=readGearCurve(mmos);

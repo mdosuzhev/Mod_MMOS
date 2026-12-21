@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.7.4/data.js';
-import {prepareDataPlan,prepareBatchPlan,commitDataPlan,prepareGearRepair,commitGearRepair,repairableGear} from '../Mod Content Generator V0.7.4/authoring.js';
-import {recipeRatio} from '../Mod Content Generator V0.7.4/balance.js';
-import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.7.4/batch.js';
-import {fitName,createNameAllocator,nameLimit} from '../Mod Content Generator V0.7.4/names.js';
+import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.8.0/data.js';
+import {prepareDataPlan,prepareBatchPlan,commitDataPlan,prepareGearRepair,commitGearRepair,repairableGear} from '../Mod Content Generator V0.8.0/authoring.js';
+import {recipeRatio} from '../Mod Content Generator V0.8.0/balance.js';
+import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.8.0/batch.js';
+import {fitName,createNameAllocator,nameLimit} from '../Mod Content Generator V0.8.0/names.js';
 function fixture(){
  const sim={unlocks:{},classes:{defs:[{id:1,name:'Танк',armorType:'heavy',availableRoles:['tank'],armamentTypes:['sword']}],weaponTypes:[{key:'sword',mainHand:true,defaultHands:1,offHand:'dualWield',defaultStyle:'melee'}]},abilities:{defs:[{id:2,name:'Коготь',wielder:'mob'},{id:3,name:'Удар',wielder:'player'}]},items:{defs:[{id:4,name:'Руда',kind:'material'},{id:5,name:'Зелье',kind:'consumable'}]},mobDefs:{defs:[{id:6,name:'Волк'}]},mounts:{defs:[{id:7,name:'Лошадь',tier:1,speed:1.3}]},petDefs:{defs:[]},quests:{defs:[]},reputations:{defs:[{id:8,name:'Гильдия'}]},achievements:{defs:[]},titles:{defs:[{id:9,text:'Славный'}]},professions:{defs:[{id:10,name:'Алхимия',recipes:[{id:11,name:'Зелье',requiredLevel:1,outputItemId:5}],gatherables:[]}]},gearSets:{defs:[]},symbols:{defs:[]},races:{defs:[]},settlements:[{id:12,kind:'city',name:'Столица',features:['questGiver']},{id:13,kind:'town',name:'Деревня',features:[]}],npcs:[],mobSpawners:[{id:14,mobDefId:6,x:10,y:15,minLevel:1,maxLevel:5,maxMobs:3}]};
  const game={};let counter=100;let writes=0;
@@ -573,7 +573,7 @@ test('visual plan must still match at commit; model changes invalidate the previ
  mmos.game.previewGearPlan=o=>{const p=original(o);p.cells[0].model='different-prop';return p;};
  assert.throws(()=>commitDataPlan(mmos,plan),/Предпросмотр устарел/);assert.equal(writes(),0);
 });
-import {mobBodyLabels,thematicColor,paletteForName} from '../Mod Content Generator V0.7.4/appearance.js';
+import {mobBodyLabels,thematicColor,paletteForName} from '../Mod Content Generator V0.8.0/appearance.js';
 
 test('observed achievement editor clamps at 32 characters; reject the reported 40-character draft before writes',()=>{
  const {mmos,writes}=fixture(),long='Защитник нового рубежа Пепельного ущелья';
@@ -649,8 +649,8 @@ test('long achievement names from continuous generation and collisions respect t
  assert.equal(new Set(sim.achievements.defs.map(d=>d.name)).size,60);
 });
 
-import {mobSizeScale,weaponFx} from '../Mod Content Generator V0.7.4/appearance.js';
-import {chooseGearQuality,draftGearBudget,draftGearEffects,qualityDropChance} from '../Mod Content Generator V0.7.4/balance.js';
+import {mobSizeScale,weaponFx} from '../Mod Content Generator V0.8.0/appearance.js';
+import {chooseGearQuality,draftGearBudget,draftGearEffects,qualityDropChance} from '../Mod Content Generator V0.8.0/balance.js';
 
 test('mob scales are species-appropriate, varied, deterministic and bound to the engine default',()=>{
  assert.ok(mobSizeScale('Медведь Пламени','bear')>mobSizeScale('Волк Пламени','wolf'));
@@ -767,7 +767,7 @@ test('same-level rarity comparison detects an inverted or tied native gear score
  assert.equal(r.items.length,3);assert.equal(r.balanceNotes.filter(n=>n.includes('но сила не выше')).length,2);
 });
 
-import {defaultGearCurve,stableGearTarget,acceptablePower} from '../Mod Content Generator V0.7.4/balance.js';
+import {defaultGearCurve,stableGearTarget,acceptablePower} from '../Mod Content Generator V0.8.0/balance.js';
 const syntheticScore=p=>(p.effects||[]).reduce((n,e)=>n+e.amount*(e.stat==='maxHealth'?.1:1),0);
 function mockRunawayMeter(mmos){
  const {sim}=mmos.state;
