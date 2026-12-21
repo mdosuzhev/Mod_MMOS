@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildSpatialDraft,prepareSpatial,commitSpatial,validateBlueprint} from '../Mod Content Generator V0.8.0/worldgen.js';
-function fixture(){
+import {buildSpatialDraft,prepareSpatial,commitSpatial,validateBlueprint} from '../Mod Content Generator V0.8.1/worldgen.js';
+function fixture({wireItem='item',wireTag=null,exemplar=false}={}){
  const sim={stats:{worldW:100,worldH:100,maxLevel:60},unlocks:{dungeons:true,raids:true,arenas:true,pvp:true},zones:[],grid:{width:100,height:140,isWalkable:(x,y)=>x>=0&&y>=0&&x<100&&y<100,terrainAt:()=>1},mobDefs:{defs:[{id:7,name:'Волк',dropTable:[{itemId:40,chance:10}]},{id:8,name:'Голем',dropTable:[]}]},items:{defs:[{id:40,name:'Лук Пепла',kind:'gear',minLevel:2,quality:1},{id:41,name:'Меч Дозора',kind:'gear',minLevel:4,quality:2},{id:42,name:'Руда',kind:'gatherable',quality:0},{id:43,name:'Хвост',kind:'gear',minLevel:30}]},professions:{defs:[{id:3,name:'Горное дело',gatherables:[{id:5,itemId:42,name:'Руда',requiredLevel:2}]}]},instances:[],pvpMaps:{defs:[]},settlements:[],npcs:[],mobSpawners:[],gatherNodes:[]};
  const game={};let writes=0,zoneId=0,pvpId=100;
  const store={getState:()=>({zones:sim.zones.map(z=>({...z,id:'Z'+z.id})),levelCap:60,activeRealmId:null,pendingContentTemplates:[]})};
  game.createZone=points=>{writes++;sim.zones.push({id:++zoneId,name:'New',points:structuredClone(points),minLevel:1,maxLevel:5,pvpEnabled:false});return true;};
  game.updateZone=(id,p)=>{writes++;Object.assign(sim.zones.find(z=>'Z'+z.id===id),structuredClone(p));};
  game.deleteZone=id=>{writes++;sim.zones=sim.zones.filter(z=>'Z'+z.id!==id);};
- game.exportContentPack=selection=>{const entries={};for(const c of selection.catalogs||[]){const defs=(c.catalog==='mobs'?sim.mobDefs.defs:c.catalog==='items'?sim.items.defs:c.catalog==='pvpMaps'?sim.pvpMaps.defs:sim.instances);entries[c.catalog]=c.ids.map(id=>({key:c.catalog+'-'+id,dependencyOnly:false,...structuredClone(defs.find(d=>d.id===id))}));}return{json:JSON.stringify({formatVersion:12,gameVersion:'mock',name:'Export',entries}),warnings:[]};};
+ game.exportContentPack=selection=>{const entries={};for(const c of selection.catalogs||[]){const defs=(c.catalog==='mobs'?sim.mobDefs.defs:c.catalog==='items'?sim.items.defs:c.catalog==='pvpMaps'?sim.pvpMaps.defs:sim.instances);entries[c.catalog]=c.ids.map(id=>{const row={key:c.catalog+'-'+id,dependencyOnly:false,...structuredClone(defs.find(d=>d.id===id))};if(exemplar&&c.catalog==='mobs'){row.drops=row.dropTable.map(({itemId,...d})=>({...d,[wireItem]:{catalog:'items',key:'items-'+itemId},...(wireTag?{[wireTag]:'item'}:{})}));delete row.dropTable;}return row;});}return{json:JSON.stringify({formatVersion:12,gameVersion:'mock',name:'Export',entries}),warnings:[]};};
  game.planContentPackImport=raw=>{
   const p=JSON.parse(raw),defs={},linked={},instanceTemplates=[];
   for(const [cat,entries] of Object.entries(p.entries)){
@@ -16,10 +16,16 @@ function fixture(){
     for(const entry of entries){
      if(!entry.blueprint)return {errors:[{code:'badEntry',field:'blueprint'}]};
      const {key,dependencyOnly,...t}=structuredClone(entry);
-     for(const s of t.blueprint.spawners){
-      if(!s.mob?.key)return {errors:[{code:'badEntry',field:'mob'}]};
+     for(const [i,s] of t.blueprint.spawners.entries()){
+      if(!Array.isArray(s.drops)||'dropTable' in s)return {errors:[{code:'badEntry',catalog:'instances',key,field:'blueprint.spawners['+i+'].drops'}]};
+      if(s.mob?.catalog!=='mobs'||!s.mob.key)return {errors:[{code:'badEntry',field:'mob'}]};
       s.mobDefId=Number(s.mob.key.split('-').at(-1));delete s.mob;
-      for(const d of s.dropTable){if(!d.item?.key)return{errors:[{code:'badEntry',field:'item'}]};d.itemId=Number(d.item.key.split('-').at(-1));delete d.item;}
+      s.dropTable=[];
+      for(const [j,d] of s.drops.entries()){
+       if(d[wireItem]?.catalog!=='items'||!d[wireItem].key||wireTag&&d[wireTag]!=='item')return{errors:[{code:'badEntry',field:'blueprint.spawners['+i+'].drops['+j+']'}]};
+       const itemId=Number(d[wireItem].key.split('-').at(-1)),row={...d};delete row[wireItem];if(wireTag)delete row[wireTag];s.dropTable.push({...row,itemId});
+      }
+      delete s.drops;
      }
      instanceTemplates.push({key,template:t,dependencyOnly:false});
     }
@@ -76,4 +82,40 @@ test('requires level-matched active definitions; supports clean-world arena and 
  const d=buildSpatialDraft(mmos,{...opts,kind:'arena',count:1});
  const r=structuredClone(d.rows[0]);r.blueprint.ground.fill(8);assert.throws(()=>validateBlueprint(r),/вход/);
  sim.unlocks.arenas=false;assert.throws(()=>buildSpatialDraft(mmos,{...opts,kind:'arena'}),/исследование/);
+});
+
+test('regression 0.8.0: native rejects missing portable drops, including empty drops; generated dungeon preserves exact item refs and quantities',()=>{
+ const {mmos,writes}=fixture(),draft=buildSpatialDraft(mmos,{...opts,kind:'dungeon',count:1});
+ const prepared=prepareSpatial(mmos,draft),entry=JSON.parse(prepared.raw).entries.instances[0];
+ for(const [i,sp] of entry.blueprint.spawners.entries()){
+  assert.ok(Array.isArray(sp.drops));assert.equal('dropTable' in sp,false);
+  const local=draft.rows[0].blueprint.spawners[i];
+  assert.deepEqual(sp.drops,local.dropTable.map(({itemId,...d})=>({...d,item:{catalog:'items',key:'items-'+itemId}})));
+ }
+ const old=JSON.parse(prepared.raw);for(const sp of old.entries.instances[0].blueprint.spawners){sp.dropTable=sp.drops;delete sp.drops;}
+ assert.deepEqual(mmos.game.planContentPackImport(JSON.stringify(old)).errors,[{code:'badEntry',catalog:'instances',key:entry.key,field:'blueprint.spawners[0].drops'}]);
+ assert.equal(writes(),0);
+ assert.equal(commitSpatial(mmos,prepared).count,1);
+});
+test('portable item discriminator and reference field follow an exported mob sample',()=>{
+ const {mmos,writes}=fixture({wireItem:'itemRef',wireTag:'kind',exemplar:true});
+ const draft=buildSpatialDraft(mmos,{...opts,kind:'raid',count:1});
+ const prepared=prepareSpatial(mmos,draft),entry=JSON.parse(prepared.raw).entries.instances[0];
+ assert.ok(entry.blueprint.spawners.some(sp=>sp.drops.length));
+ assert.ok(entry.blueprint.spawners.flatMap(sp=>sp.drops).every(d=>d.kind==='item'&&d.itemRef.catalog==='items'));
+ assert.equal(writes(),0);
+});
+test('portable probe works without a sample on a tagged item shape',()=>{
+ const {mmos,writes}=fixture({wireItem:'item',wireTag:'type'});
+ const d=buildSpatialDraft(mmos,{...opts,kind:'dungeon',count:1}),p=prepareSpatial(mmos,d);
+ assert.ok(JSON.parse(p.raw).entries.instances[0].blueprint.spawners.flatMap(s=>s.drops).every(d=>d.type==='item'));
+ assert.equal(writes(),0);
+});
+test('rejects native changes to loot quantities or loss of the boss reward',()=>{
+ for(const mode of ['qty','missing']){
+  const {mmos,writes}=fixture(),original=mmos.game.planContentPackImport;
+  const draft=buildSpatialDraft(mmos,{...opts,kind:'dungeon',count:1});
+  mmos.game.planContentPackImport=(raw,o)=>{const p=original(raw,o);const boss=p.plan?.instanceTemplates[0]?.template.blueprint.spawners.find(s=>s.isBoss);if(boss){if(mode==='qty')boss.dropTable[0].qtyMax=2;else boss.dropTable=[];}return p;};
+  assert.throws(()=>prepareSpatial(mmos,draft),/Формат принят, но игра изменила/);assert.equal(writes(),0);
+ }
 });

@@ -226,40 +226,85 @@ function sampleShape(mmos,kind){
  if(!existing)return null;
  try{const p=exportPack(mmos,[{catalog,ids:[existing.id]}]).p;return rowBody(list(p.entries[catalog])[0]);}catch{return null;}
 }
-function portableRow(mmos,pack,row,key,field,mobField,itemField){
- const data=clone(row);
- for(const s of data.blueprint.spawners){
-  const id=s.mobDefId;delete s.mobDefId;s[mobField]=ref('mobs',portableKey(pack,'mobs',id,mmos.state.sim));
-  for(const d of s.dropTable){const iid=d.itemId;delete d.itemId;d[itemField]=ref('items',portableKey(pack,'items',iid,mmos.state.sim));}
- }
- return field?{key,dependencyOnly:false,[field]:data}:{...data,key,dependencyOnly:false};
-}
-function checkSpatialImport(result,rows,keys,bindings){
- if(!result?.plan||!result.preview||result.errors?.length)return false;
- const p=result.plan,arena=rows[0].kind==='arena';
- if(list(p.warnings).length||list(result.preview.catalogs).some(c=>c.locked)||list(p.collections).length||list(p.deferredInstanceQuestBindings).length||list(p.builtinWeaponTypeEdits).length||p.menuSettings&&Object.keys(p.menuSettings).length)return false;
- for(const [catalog,defs] of Object.entries(p.defs||{}))if((!arena||catalog!=='pvpMaps')&&list(defs).length)return false;
- if(arena&&list(p.instanceTemplates).length||!arena&&list(p.defs?.pvpMaps).length)return false;
- for(const dep of bindings)if(!list(p.linked?.[dep.catalog]).some(d=>d.id===dep.id&&d.key===dep.key))return false;
- const planned=arena?list(p.defs?.pvpMaps):list(p.instanceTemplates);
- if(planned.length!==rows.length)return false;
- for(let i=0;i<rows.length;i++){
-  const a=rows[i],item=planned.find(x=>x.key===keys[i]),b=arena?item?.def:item?.template;
-  if(!b||a.name!==b.name||a.kind!==b.kind||a.sizeClass!==b.sizeClass)return false;
-  for(const key of ['width','height','ground','entrance','exit','bossOrder'])if(a.blueprint[key]!==undefined&&!same(a.blueprint[key],b.blueprint?.[key]))return false;
-  if(arena){
-   if(b.status!=='closed'||!same(a.spawns,b.spawns)||b.nextMarkerId!==a.nextMarkerId||list(b.objectives).length||list(b.blueprint.spawners).length)return false;
-  }else{
-   if(a.minLevel!==b.minLevel||a.recommendedParty!==b.recommendedParty||a.entryFee!==b.entryFee||a.lockoutDays!==b.lockoutDays)return false;
-   const sp=list(b.blueprint?.spawners);
-   if(sp.length!==a.blueprint.spawners.length)return false;
-   for(const s of a.blueprint.spawners){
-    const t=sp.find(x=>x.id===s.id);
-    if(!t||s.mobDefId!==t.mobDefId||s.x!==t.x||s.y!==t.y||s.isBoss!==!!t.isBoss||s.maxMobs!==t.maxMobs||s.minLevel!==t.minLevel||s.maxLevel!==t.maxLevel||!!t.respawnEnabled||!same(s.dropTable.map(d=>[d.itemId,d.chance]),list(t.dropTable).map(d=>[d.itemId,d.chance])))return false;
+// Runtime SpawnerConfig.dropTable contains numeric itemId. Portable instance entries
+// use drops, with a pack-local item reference. Read a real exported item drop when
+// available (from an instance OR a mob definition), otherwise probe a small set
+// of wire shapes through the read-only native planner. Never drop loot to pass.
+function exportedDropShape(bodies){
+ for(const body of bodies){
+  for(const field of ['drops','dropTable']){
+   for(const drop of list(body?.[field])){
+    if(!drop||typeof drop!=='object')continue;
+    const itemField=Object.keys(drop).find(k=>drop[k]?.catalog==='items'&&typeof drop[k]?.key==='string');
+    if(!itemField)continue; // gold/mount/pet/pool rows are not item exemplars
+    const tags=Object.fromEntries(['kind','type'].filter(k=>typeof drop[k]==='string').map(k=>[k,drop[k]]));
+    return {field,itemField,tags};
    }
   }
  }
- return true;
+ return null;
+}
+function dropShapes(pack,sample){
+ const example=exportedDropShape([...list(sample?.data?.blueprint?.spawners),...list(pack.entries.mobs).map(r=>rowBody(r)?.data)]);
+ const common=['item','itemRef','itemId'].flatMap(itemField=>[
+  {field:'drops',itemField,tags:{}},
+  {field:'drops',itemField,tags:{kind:'item'}},
+  {field:'drops',itemField,tags:{type:'item'}}
+ ]);
+ // The reported MMOS validator explicitly requires drops. A legacy spelling
+ // is tried only when a live exported sample actually uses it.
+ const shapes=[...(example?[{...example,field:'drops'},example]:[]),...common];
+ return [...new Map(shapes.map(x=>[fingerprint(x),x])).values()];
+}
+function portableRow(mmos,pack,row,key,field,mobField,dropShape){
+ const data=clone(row);
+ for(const s of data.blueprint.spawners){
+  const id=s.mobDefId;delete s.mobDefId;s[mobField]=ref('mobs',portableKey(pack,'mobs',id,mmos.state.sim));
+  const drops=s.dropTable.map(({itemId,...d})=>({...d,...dropShape.tags,[dropShape.itemField]:ref('items',portableKey(pack,'items',itemId,mmos.state.sim))}));
+  delete s.dropTable;
+  s[dropShape.field]=drops; // Required array, including for a camp without gear.
+ }
+ return field?{key,dependencyOnly:false,[field]:data}:{...data,key,dependencyOnly:false};
+}
+function itemDropsMatch(expected,actual){
+ // Omitted quantity bounds are exactly one in the documented runtime schema.
+ // Do not accept native normalization that removes or changes loot mechanics.
+ const normalized=ds=>list(ds).map(d=>[d.itemId,d.chance,d.qtyMin??1,d.qtyMax??1]);
+ return Array.isArray(actual)&&actual.every(d=>d&&Number.isInteger(d.itemId)&&d.questId==null&&d.mountId==null&&d.petId==null&&d.weight==null&&d.picks==null)&&same(normalized(expected),normalized(actual));
+}
+function spatialImportMismatch(result,rows,keys,bindings){
+ if(!result?.plan||!result.preview||result.errors?.length)return 'Нет подтверждённого плана.';
+ const p=result.plan,arena=rows[0].kind==='arena';
+ if(list(p.warnings).length)return 'Предупреждения: '+JSON.stringify(p.warnings).slice(0,800);
+ const locked=list(result.preview.catalogs).filter(c=>c.locked);if(locked.length)return 'Заблокированы каталоги: '+JSON.stringify(locked.map(c=>c.catalog)).slice(0,300);
+ if(list(p.collections).length||list(p.deferredInstanceQuestBindings).length||list(p.builtinWeaponTypeEdits).length||p.menuSettings&&Object.keys(p.menuSettings).length)return 'План содержит посторонние изменения.';
+ for(const [catalog,defs] of Object.entries(p.defs||{}))if((!arena||catalog!=='pvpMaps')&&list(defs).length)return 'План создаёт лишние записи: '+catalog+'.';
+ if(arena&&list(p.instanceTemplates).length||!arena&&list(p.defs?.pvpMaps).length)return 'План содержит другой тип карты.';
+ for(const dep of bindings)if(!list(p.linked?.[dep.catalog]).some(d=>d.id===dep.id&&d.key===dep.key))return 'Не подтверждена связь: '+dep.catalog+' #'+dep.id+' ('+dep.key+').';
+ const planned=arena?list(p.defs?.pvpMaps):list(p.instanceTemplates);
+ if(planned.length!==rows.length)return 'Количество шаблонов: '+planned.length+' вместо '+rows.length+'.';
+ const describe=(key,a,b)=>key+' ('+JSON.stringify(b)?.slice(0,150)+' вместо '+JSON.stringify(a)?.slice(0,150)+')';
+ for(let i=0;i<rows.length;i++){
+  const a=rows[i],item=planned.find(x=>x.key===keys[i]),b=arena?item?.def:item?.template;
+  if(!b)return 'Нет шаблона '+keys[i]+'.';
+  for(const key of ['name','kind','sizeClass'])if(!same(a[key],b[key]))return a.name+': '+describe(key,a[key],b[key]);
+  for(const key of ['width','height','ground','entrance','exit','bossOrder'])if(a.blueprint[key]!==undefined&&!same(a.blueprint[key],b.blueprint?.[key]))return a.name+': '+(key==='ground'?'изменилась сетка рельефа':describe('blueprint.'+key,a.blueprint[key],b.blueprint?.[key]));
+  if(arena){
+   if(b.status!=='closed'||!same(a.spawns,b.spawns)||b.nextMarkerId!==a.nextMarkerId||list(b.objectives).length||list(b.blueprint.spawners).length)return a.name+': изменены статус, точки команд или объекты.';
+  }else{
+   for(const key of ['minLevel','recommendedParty','entryFee','lockoutDays'])if(a[key]!==b[key])return a.name+': '+describe(key,a[key],b[key]);
+   const sp=list(b.blueprint?.spawners);
+   if(sp.length!==a.blueprint.spawners.length)return a.name+': изменено количество лагерей.';
+   for(const s of a.blueprint.spawners){
+    const t=sp.find(x=>x.id===s.id),prefix=a.name+' · лагерь #'+s.id+': ';
+    if(!t)return prefix+'спавнер отсутствует.';
+    for(const k of ['mobDefId','x','y','maxMobs','minLevel','maxLevel'])if(s[k]!==t[k])return prefix+describe(k,s[k],t[k]);
+    if(s.isBoss!==!!t.isBoss||!!t.respawnEnabled)return prefix+'изменены флаг босса или возрождение.';
+    if(!itemDropsMatch(s.dropTable,t.dropTable))return prefix+describe('dropTable',s.dropTable,t.dropTable);
+   }
+  }
+ }
+ return null;
 }
 function planPack(mmos,draft){
  for(const k of ['exportContentPack','planContentPackImport','commitContentPackImport'])if(typeof mmos.game[k]!=='function')fail('В этой версии MMOS отсутствует '+k+'.');
@@ -267,24 +312,26 @@ function planPack(mmos,draft){
  const source=exportPack(mmos,sourceCatalogs(mmos.state.sim,rows));
  if(!arena&&source.warnings.length)fail('Исходные связи имеют предупреждения: '+JSON.stringify(source.warnings).slice(0,1000));
  const p=source.p,bindings=expectedBindings(mmos,p,rows),sample=sampleShape(mmos,opt.kind);
- const sp=sample?.data?.blueprint?.spawners?.[0],drop=sp?.dropTable?.[0];
- const fieldOptions=sample?[sample.field]:[null,arena?'def':'template','data',arena?'map':'instance'];
- const mf=sp?['mob','mobDef','mobRef','mobDefId'].find(k=>k in sp):null,df=drop?['item','itemRef','itemId'].find(k=>k in drop):null;
- const mobFields=arena?['mob']:mf?[mf]:['mob','mobDef','mobRef','mobDefId'],itemFields=arena?['item']:df?[df]:['item','itemId','itemRef'];
+ const sp=sample?.data?.blueprint?.spawners?.[0];
+ const fieldOptions=[...new Set([...(sample?[sample.field]:[]),rowBody(list(p.entries[arena?'pvpMaps':'mobs'])[0])?.field??null,null,arena?'def':'template','data',arena?'map':'instance'])];
+ const mf=sp?['mob','mobDef','mobRef','mobDefId'].find(k=>sp[k]?.catalog==='mobs'):null;
+ const mobFields=arena?['mob']:[...new Set([...(mf?[mf]:[]),'mob','mobDef','mobRef','mobDefId'])],shapes=arena?[{field:'drops',itemField:'item',tags:{}}]:dropShapes(p,sample);
  const keys=rows.map((r,i)=>'cg-spatial-'+hashName(opt.seed+'|'+r.name).toString(36)+'-'+i);
- let errors=[];
- for(const field of fieldOptions)for(const mobField of mobFields)for(const itemField of itemFields){
+ let errors=[],mismatch=null;
+ for(const field of fieldOptions)for(const mobField of mobFields)for(const dropShape of shapes){
   const pack=clone(p);pack.name='Генератор: '+rows[0].name;pack.description='Generated spatial content';
   delete pack.worldMap;delete pack.menuSettings;if('collections' in pack)pack.collections=[];if('dependencies' in pack)pack.dependencies=[];
   if('packId' in pack)pack.packId='mdosuzhev.cg.spatial.'+hashName(keys.join('|')).toString(36);if('revision' in pack)pack.revision=1;
   pack.entries=arena?{}:clone(p.entries);delete pack.entries.instances;delete pack.entries.pvpMaps;
-  pack.entries[catalog]=rows.map((r,i)=>portableRow(mmos,p,r,keys[i],field,mobField,itemField));
+  pack.entries[catalog]=rows.map((r,i)=>portableRow(mmos,p,r,keys[i],field,mobField,dropShape));
   const raw=JSON.stringify(pack);let result;
   try{result=mmos.game.planContentPackImport(raw,{matchMode:'smart'});}catch(e){errors.push(String(e.message||e));continue;}
-  if(checkSpatialImport(result,rows,keys,bindings))return {raw,plan:result.plan,keys,rows,bindings};
-  if(result?.errors?.length)errors.push(JSON.stringify(result.errors).slice(0,500));
+  const issue=spatialImportMismatch(result,rows,keys,bindings);
+  if(!issue)return {raw,plan:result.plan,keys,rows,bindings};
+  if(result?.plan&&!result.errors?.length&&!mismatch)mismatch=issue;
+  if(result?.errors?.length)errors.push(JSON.stringify(result.errors).slice(0,1200));
  }
- fail('Игра не подтвердила формат пространственного пакета. '+(errors.at(-1)||'Связи, размеры или параметры изменились в плане.')+' Создайте один пробный '+(arena?'макет арены':'портал с мобом/добычей')+' в редакторе и повторите проверку.');
+ fail('Игра не подтвердила формат пространственного пакета. '+(mismatch?'Формат принят, но игра изменила параметры или не подтвердила связи: '+mismatch:errors.find(e=>e.includes('.drops['))||errors.find(e=>e.includes('.drops'))||errors[0]||'Связи, размеры или параметры изменились в плане.')+' Создайте один пробный '+(arena?'макет арены':'портал с мобом/добычей')+' в редакторе и повторите проверку.');
 }
 export function prepareSpatial(mmos,draft){
  const fresh=buildSpatialDraft(mmos,draft.opt);
