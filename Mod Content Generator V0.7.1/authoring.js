@@ -1,3 +1,4 @@
+import {prepareAppearance} from './appearance.js';
 import {nameLimit,cleanName} from './names.js';
 // Public operator editor verbs for catalogs whose portable schemas are not in the SDK,
 // and for local quest bindings that cannot travel in a portable pack.
@@ -42,7 +43,8 @@ export function prepareDataPlan(mmos,mode,rows,opt){
  const calibrated=rows.map(row=>{if(!row.extra.recipe)return row;const output=byId(mmos,'items',row.extra.recipe.outputItemId);const r=adjustRecipe(mmos.game,row.extra.recipe,output?.kind==='gear'?1:Math.max(1,Math.min(4,output?.stackSize||1)));notes.push(row.name+': '+r.note);return {...row,extra:{...row.extra,recipe:r.recipe}};});
  if(rows.some(r=>r.patch.kind==='gear'||r.extra.pieces))notes.push(typeof mmos.game.fitItemsToTarget==='function'?'Экипировка: после создания штатная подгонка к уровню и редкости.':'Экипировка: штатная подгонка недоступна, баланс не подтверждён.');
  const batch=expandDataRows(mode,calibrated,mmos.state.sim,opt);validateBatch(mmos,batch);
- return {mode,opt,rows,calibrated:batch,notes,signature:fingerprint(batch),kind:'authoring'};
+ const appearance=prepareAppearance(mmos,batch,definitions(mmos.state.sim,'items'));
+ return {mode,opt,rows,calibrated:appearance.rows,notes:[...notes,...appearance.notes],signature:fingerprint(appearance.rows),kind:'authoring'};
 }
 // Compare authored fields without requiring optional zero/empty defaults to be stored.
 function diffs(actual,expected,path=''){
@@ -105,11 +107,12 @@ function validateBatch(mmos,rows){
 export function prepareBatchPlan(mmos,rows,build,notes=[]){
  const fresh=build();if(fingerprint(fresh)!==fingerprint(rows))fail('Игровые зависимости или параметры изменились. Сгенерируйте снова.');
  validateBatch(mmos,rows);
- return {kind:'authoring',mode:'batch',rows,calibrated:rows,build,notes,signature:fingerprint(rows)};
+ const appearance=prepareAppearance(mmos,rows,definitions(mmos.state.sim,'items'));
+ return {kind:'authoring',mode:'batch',rows,calibrated:appearance.rows,build,baseNotes:notes,notes:[...notes,...appearance.notes],signature:fingerprint(appearance.rows)};
 }
 export function commitDataPlan(mmos,prepared){
  const {mode,rows,opt}=prepared;
- const current=mode==='batch'?prepareBatchPlan(mmos,rows,prepared.build,prepared.notes):prepareDataPlan(mmos,mode,rows,opt);
+ const current=mode==='batch'?prepareBatchPlan(mmos,rows,prepared.build,prepared.baseNotes||[]):prepareDataPlan(mmos,mode,rows,opt);
  if(current.signature!==prepared.signature)fail('Предпросмотр устарел, выполните проверку повторно.');
  return commitRows(mmos,current.calibrated);
 }
@@ -129,25 +132,42 @@ function commitRows(mmos,rows){
   if(added.length!==1||!added.some(d=>d.id===id))fail('API не подтвердил создание '+catalog+'.');
   return id;
  }
- function patchItem(p){
+ // Cosmetics are isolated from the mechanical patch. A rejected colour or
+ // model must never cause a successful item/level bundle to be deleted.
+ function applyItemLook(id,look){
+  if(!look)return;
+  const before=byId(mmos,'items',id);if(!before)fail('Предмет исчез до назначения внешности.');
+  const {model,modelColor,...mechanics}=JSON.parse(JSON.stringify(before));
+  if((!look.model||look.model===model)&&modelColor===look.color)return;
+  const visual={...(look.model?{model:look.model}:{}),modelColor:look.color};
+  let error,result;
+  try{result=mmos.game.updateItem(id,visual);}catch(e){error=e;}
+  if(result?.droppedClassIds?.length)fail('Внешность сняла ограничение класса с '+before.name);
+  const actual=byId(mmos,'items',id);
+  // Never suppress a gameplay change even if the operation threw.
+  verify(actual,mechanics,before.name+' — параметры после оформления');
+  if(error||(look.model&&actual.model!==look.model)||actual.modelColor!==look.color)balanceNotes.push(before.name+': игра не подтвердила часть внешности ('+(error?String(error.message||error):look.model&&actual.model!==look.model?'модель':'окраска')+'); оставлен доступный визуал.');
+ }
+ function patchItem(p,look){
   const seed={name:p.name,kind:p.kind};
   for(const k of ['slot','armorType','armamentType','minLevel','quality','classIds'])if(p[k]!==undefined)seed[k]=p[k];
   const id=allocate('items',[seed]);
   const result=mmos.game.updateItem(id,p);
   if(result?.droppedClassIds?.length)fail('Игра сняла ограничение класса с '+p.name);
-  // Price/stack normalization is visible from the created definition, and no new graphic is assigned.
+  // Verify authored mechanics before applying optional presentation fields.
   verify(byId(mmos,'items',id),p,p.name);
   if(p.kind==='gear'&&typeof mmos.game.fitItemsToTarget==='function'){
    mmos.game.fitItemsToTarget([id]);
    const {effects,...identity}=p;verify(byId(mmos,'items',id),identity,p.name);
    const power=mmos.game.gearStrength?.(id);balanceNotes.push(p.name+': '+(power?.kind==='ok'?power.score.toFixed(2)+' / '+power.target.toFixed(2)+' ('+power.verdict+')':'сила не определена'));
   }
+  applyItemLook(id,look);
   return id;
  }
  try{
   for(const row of rows){
    const mode=row.catalog,p=resolve(row.patch),e=resolve(row.extra);
-   if(mode==='items'){ids.set(row.key,patchItem(p));continue;}
+   if(mode==='items'){ids.set(row.key,patchItem(p,e.itemLook));continue;}
    const id=allocate(mode,mode==='gearSets'?[p.name]:mode==='symbols'?[p]:mode==='subclasses'?[e.parent]:[]);ids.set(row.key,id);
    if(mode==='subclasses')verify(byId(mmos,mode,id),{classId:e.parent,released:false},row.name);
    if(mode==='quests'){
@@ -188,21 +208,29 @@ function commitRows(mmos,rows){
      }
      if(gatherId==null)fail('Игра не создала ресурс профессии.');
      mmos.game.updateGatherable(gatherId,e.gather);
-     const gather=byId(mmos,mode,id)?.gatherables?.find(g=>g.id===gatherId);
+     let gather=byId(mmos,mode,id)?.gatherables?.find(g=>g.id===gatherId);
      // GatherableSnapshot exposes vendorPrice, but the live GatherableDef does not:
      // updateGatherable routes it into the newly created backing ItemDef.
      const {vendorPrice,...gatherFields}=e.gather;
      verify(gather,gatherFields,row.name+' — ресурс');
+     if(e.gatherLook){
+      const backingId=gather.itemId;let error;
+      try{mmos.game.updateGatherable(gatherId,e.gatherLook);}catch(err){error=err;}
+      gather=byId(mmos,mode,id)?.gatherables?.find(g=>g.id===gatherId);
+      verify(gather,{...gatherFields,itemId:backingId},row.name+' — ресурс после внешности');
+      if(error||diffs(gather,e.gatherLook).length)balanceNotes.push(e.gather.name+': игра не подтвердила модель/цвет узла сбора; оставлен доступный визуал.');
+     }
      const item=gather&&byId(mmos,'items',gather.itemId);
      if(!item||previousItems.has(gather.itemId))fail('Не создан собственный предмет ресурса.');
      if(item.name!==e.resourceName)mmos.game.updateItem(item.id,{name:e.resourceName});
      verify(byId(mmos,'items',item.id),{name:e.resourceName,...(vendorPrice!==undefined?{vendorPrice}:{})},row.name+' — предмет ресурса');
+     applyItemLook(item.id,e.resourceLook);
      if(e.gatherKey)ids.set(e.gatherKey,gatherId);if(e.resourceKey)ids.set(e.resourceKey,gather.itemId);
     }
    }else if(mode==='gearSets'){
     mmos.game.updateGearSet(id,p);verify(byId(mmos,mode,id),p,row.name);
     for(const [i,piece] of e.pieces.entries()){
-     const itemId=patchItem(piece);if(e.pieceKeys?.[i])ids.set(e.pieceKeys[i],itemId);
+     const itemId=patchItem(piece,e.pieceLooks?.[i]);if(e.pieceKeys?.[i])ids.set(e.pieceKeys[i],itemId);
      if(mmos.game.assignItemToSet(itemId,id)!=='ok')fail('Не удалось включить предмет в комплект.');
      verify(byId(mmos,'items',itemId),{setId:id},piece.name+' — комплект');
     }

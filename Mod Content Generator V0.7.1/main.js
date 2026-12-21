@@ -1,3 +1,4 @@
+import {mobBodyLabels} from './appearance.js';
 import { normalize } from './generator.js';
 import { nativeRows, levelRows, previousCount } from './batch.js';
 import { dataTabs, dataControls, defaultKind, generateData, definitions, giverList } from './data.js';
@@ -68,8 +69,11 @@ export function activate(mmos) {
    const clsDropdown=()=>dropdown(mode==='subclasses'?'Родительский класс':'Привязка к классу',classChoice,setClassChoice,[['all',mode==='subclasses'?'Выберите класс':'Все классы'],...classes.map(c=>[String(c.id),c.name+' (#'+c.id+')'])]);
    const ability=a=>h('li',{key:a.key},a.name+' · ур. '+a.minLevel+' · '+a.cooldown+' с · ресурс '+a.cost.resource+' · '+a.effects.map(e=>e.kind+(e.amount?' '+e.amount:e.dps?' '+e.dps+'/с':e.hps?' '+e.hps+'/с':'')).join(', '));
    const subclass=s=>h('div',{key:s.key,style:{paddingLeft:12}},h('strong',null,s.name+' — '+(roles[s.role]||s.role)),h('ul',null,...s.abilities.map(ability)));
-   const summary=draft&&h('div',null,h('strong',null,draft.rows.length+' новых записей · '+Object.entries(draft.rows.reduce((a,r)=>(a[r.catalog||mode]=(a[r.catalog||mode]||0)+1,a),{})).map(([k,v])=>(tabs.find(t=>t[0]===k)?.[1]||k)+': '+v).join(' · ')),
-      ...draft.rows.map(r=>h('details',{key:r.key},h('summary',null,r.name),r.patch?.prims&&h('svg',{viewBox:'0 0 24 24',width:80,height:80,style:{background:'#eeeeee'}},...r.patch.prims.map((p,j)=>h(p.k==='c'?'circle':p.k==='g'?'polygon':'polyline',{key:j,...(p.k==='c'?{cx:p.x,cy:p.y,r:p.r}:{points:p.pts.join(' ')}),fill:p.f?(p.c||'#333333'):'none',stroke:p.c||'#333333',strokeWidth:p.w??1}))),h('pre',{style:{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}},JSON.stringify({...r.patch,...r.extra},null,2)))));
+   const visibleRows=prepared?.calibrated||draft?.rows||[];
+   const swatch=color=>Number.isInteger(color)?h('span',{style:{display:'inline-block',width:15,height:15,border:'1px solid currentColor',background:'#'+color.toString(16).padStart(6,'0'),verticalAlign:'middle',marginRight:5}}):null;
+   const appearance=r=>r.patch?.body?h('div',null,swatch(r.patch.color),'Внешность: '+(mobBodyLabels[r.patch.body]||r.patch.body)):r.extra?.itemLook?h('div',null,swatch(r.extra.itemLook.color),r.extra.itemLook.model?'Подобрана модель предмета':'Штатная модель, желаемый цвет'):r.extra?.pieceLooks?h('ul',null,...r.extra.pieceLooks.map((look,i)=>h('li',{key:i},swatch(look.color),r.extra.pieces[i].name))):null;
+   const summary=draft&&h('div',null,h('strong',null,visibleRows.length+' новых записей · '+Object.entries(visibleRows.reduce((a,r)=>(a[r.catalog||mode]=(a[r.catalog||mode]||0)+1,a),{})).map(([k,v])=>(tabs.find(t=>t[0]===k)?.[1]||k)+': '+v).join(' · ')),
+      ...visibleRows.map(r=>h('details',{key:r.key},h('summary',null,r.name),appearance(r),r.patch?.prims&&h('svg',{viewBox:'0 0 24 24',width:80,height:80,style:{background:'#eeeeee'}},...r.patch.prims.map((p,j)=>h(p.k==='c'?'circle':p.k==='g'?'polygon':'polyline',{key:j,...(p.k==='c'?{cx:p.x,cy:p.y,r:p.r}:{points:p.pts.join(' ')}),fill:p.f?(p.c||'#333333'):'none',stroke:p.c||'#333333',strokeWidth:p.w??1}))),h('pre',{style:{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}},JSON.stringify({...r.patch,...r.extra},null,2)))));
    return h('div',{style:{padding:14,overflow:'auto',height:'100%',boxSizing:'border-box',display:'flex',flexDirection:'column',gap:10}},
      h('div',{style:{display:'flex',gap:6,flexWrap:'wrap'}},...tabs.map(([key,label])=>h('button',{key,onClick:()=>go(key),disabled:key===mode||busy},label))),
      h('div',{style:{display:'flex',gap:10,flexWrap:'wrap'}},mode!=='levelPack'&&field('Количество',count,1,mode==='classes'?50:mode==='subclasses'?4:mode==='abilities'?24:mode==='races'?8:mode==='gearSets'?6:20,setCount),field('Зерно генерации (Seed)',seed,0,4294967295,setSeed),h('button',{onClick:()=>{setSeed((Math.imul(o.seed,1664525)+1013904223)>>>0);reset();}},'Новое зерно')),
@@ -83,7 +87,7 @@ export function activate(mmos) {
        const setter=control.key==='style'?setStyle:control.key==='kind'?v=>{setDataKind(v);setRefs({});}:v=>setRefs(old=>({...old,[control.key]:v,...(mode==='quests'&&control.key==='a'?{b:'none'}:mode==='items'&&control.key==='a'?{c:'none'}:{})}));
        return h('label',{key:control.key,style:{display:'inline-flex',flexDirection:'column',gap:4,minWidth:135,maxWidth:'100%'}},control.label,h('select',{value,onChange:change(setter)},...control.options.map(([k,label])=>h('option',{key:k,value:k},label))));
      })),
-     h('p',null,'Создаются только новые записи через редактор MMOS. Символы создаются отдельно; модели и размещение на карте не меняются. Запись выполняется поэтапно; при ошибке мод попробует удалить только созданные записи. Используйте копию сохранения.'),
+     h('p',null,'Создаются только новые записи через редактор MMOS. Внешность новых мобов и предметов подбирается автоматически; размещение на карте не меняется. Запись выполняется поэтапно; при ошибке мод попробует удалить только созданные записи. Используйте копию сохранения.'),
      h('div',{style:{display:'flex',gap:8,flexWrap:'wrap'}},h('button',{onClick:generate,disabled:busy||mode==='subclasses'&&!linked},'Сгенерировать'),h('button',{onClick:validate,disabled:busy||!validDraft()},'Проверить в игре')),
      imported.has(signature)&&h('p',null,'Этот набор уже импортирован. Измените seed или параметры.'),
      summary,

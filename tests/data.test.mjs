@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.7.0/data.js';
-import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../Mod Content Generator V0.7.0/authoring.js';
-import {recipeRatio} from '../Mod Content Generator V0.7.0/balance.js';
-import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.7.0/batch.js';
-import {fitName,createNameAllocator} from '../Mod Content Generator V0.7.0/names.js';
+import {generateData,dataTabs,defaultKind,definitions,dataControls} from '../Mod Content Generator V0.7.1/data.js';
+import {prepareDataPlan,prepareBatchPlan,commitDataPlan} from '../Mod Content Generator V0.7.1/authoring.js';
+import {recipeRatio} from '../Mod Content Generator V0.7.1/balance.js';
+import {nativeRows,levelRows,previousCount} from '../Mod Content Generator V0.7.1/batch.js';
+import {fitName,createNameAllocator} from '../Mod Content Generator V0.7.1/names.js';
 function fixture(){
  const sim={unlocks:{},classes:{defs:[{id:1,name:'Танк',armorType:'heavy',availableRoles:['tank'],armamentTypes:['sword']}],weaponTypes:[{key:'sword',mainHand:true,defaultHands:1,offHand:'dualWield',defaultStyle:'melee'}]},abilities:{defs:[{id:2,name:'Коготь',wielder:'mob'},{id:3,name:'Удар',wielder:'player'}]},items:{defs:[{id:4,name:'Руда',kind:'material'},{id:5,name:'Зелье',kind:'consumable'}]},mobDefs:{defs:[{id:6,name:'Волк'}]},mounts:{defs:[{id:7,name:'Лошадь',tier:1,speed:1.3}]},petDefs:{defs:[]},quests:{defs:[]},reputations:{defs:[{id:8,name:'Гильдия'}]},achievements:{defs:[]},titles:{defs:[{id:9,text:'Славный'}]},professions:{defs:[{id:10,name:'Алхимия',recipes:[{id:11,name:'Зелье',requiredLevel:1,outputItemId:5}],gatherables:[]}]},gearSets:{defs:[]},symbols:{defs:[]},races:{defs:[]},settlements:[{id:12,kind:'city',name:'Столица',features:['questGiver']},{id:13,kind:'town',name:'Деревня',features:[]}],npcs:[],mobSpawners:[{id:14,mobDefId:6,x:10,y:15,minLevel:1,maxLevel:5,maxMobs:3}]};
  const game={};let counter=100;let writes=0;
@@ -464,3 +464,113 @@ test('level sets and resource items display coherent names; historic names stay 
  assert.equal(material.name,rows.find(r=>r.extra.gather).extra.resourceName);
  assert.ok(!/[a-z0-9·#]/iu.test(material.name));
 });
+
+test('mob names identify the actual creature body; colours and styles vary deterministically in a clean world',()=>{
+ const {sim,mmos}=fixture();sim.mobDefs.defs=[];sim.abilities.defs=[];
+ const opt={count:20,seed:42,style:'random',a:'random',level:4,skipExisting:true};
+ const rows=generateData(sim,'mobs',opt);assert.deepEqual(rows,generateData(sim,'mobs',opt));
+ assert.notDeepEqual(rows,generateData(sim,'mobs',{...opt,seed:43}));
+ assert.ok(new Set(rows.map(r=>r.patch.body)).size>=6);
+ assert.ok(new Set(rows.map(r=>r.patch.color)).size>=6);
+ for(const r of rows){
+  assert.ok(r.name.startsWith(mobBodyLabels[r.patch.body]),r.name+' '+r.patch.body);
+  assert.equal(r.patch.color,thematicColor(r.name,r.patch.body));
+  assert.ok(r.patch.color>=0&&r.patch.color<=0xffffff);
+ }
+ const result=commitDataPlan(mmos,prepareDataPlan(mmos,'mobs',rows,opt));
+ assert.equal(result.mobs.length,20);
+ for(const id of result.mobs){const mob=sim.mobDefs.defs.find(m=>m.id===id);assert.ok(mob.name.startsWith(mobBodyLabels[mob.body]));assert.equal(mob.color,thematicColor(mob.name,mob.body));}
+});
+test('name semantics drive colours, including matching set pieces and elemental bodies',()=>{
+ assert.equal(paletteForName('Меч Алого леса'),'red');
+ assert.equal(paletteForName('Капюшон Ледяного дозора'),'frost');
+ assert.equal(paletteForName('Латы Медного рубежа'),'copper');
+ assert.equal(paletteForName('Лук Серебряного ветра'),'silver');
+ assert.equal(paletteForName('Волк Лесного предела'),'forest');
+ assert.equal(paletteForName('Огневик Пламени','fire'),'fire');
+ assert.equal(paletteForName('Рунный знак'),'arcane');
+ assert.equal(thematicColor('Меч Алого леса'),thematicColor('Шлем Алого леса'));
+});
+function mockGearPlanner(mmos){
+ let calls=0;
+ mmos.game.previewGearPlan=opts=>{
+  calls++;
+  const slot=opts.slots[0],armor=opts.armorTypes?.[0],weapon=opts.armaments?.[0],model='verified-'+slot+'-'+(armor||weapon)+'-'+(opts.seed%3);
+  return {columns:[{slot,armorType:armor,armament:weapon},{slot:'wrong',armorType:'wrong',armament:'wrong'}],cells:[
+   {state:'new',column:0,model,modelColor:0x888888},
+   {state:'new',column:1,model:'incompatible-prop',modelColor:0xffffff}]};
+ };
+ return ()=>calls;
+}
+test('native read-only gear planner provides compatible models without enabled sample packs',()=>{
+ const {sim,mmos,writes}=fixture();sim.items.defs=[];const calls=mockGearPlanner(mmos);
+ const opt={count:9,seed:32,kind:'gear',a:'1',level:2,levelMax:4},rows=generateData(sim,'items',opt);
+ const plan=prepareDataPlan(mmos,'items',rows,opt);assert.equal(writes(),0);assert.ok(calls()>0);
+ for(const r of plan.calibrated){
+  const piece=r.patch,look=r.extra.itemLook;
+  assert.ok(look.model.startsWith('verified-'+piece.slot+'-'+(piece.armorType||piece.armamentType)));
+  assert.equal(look.color,thematicColor(piece.name));
+ }
+ const result=commitDataPlan(mmos,plan);
+ assert.equal(result.items.length,rows.length);
+ for(const [i,id] of result.items.entries()){
+  const p=sim.items.defs.find(x=>x.id===id),look=plan.calibrated[i].extra.itemLook;
+  assert.equal(p.model,look.model);assert.equal(p.modelColor,look.color);
+ }
+});
+test('active compatible models only; disabled packs, wrong item types and models do not leak into plans',()=>{
+ const {sim,mmos}=fixture();
+ sim.items.defs=[
+  {id:41,name:'Руда',kind:'material',model:'ore-live',modelColor:7},
+  {id:42,name:'Руда',kind:'material',model:'ore-retired',modelColor:8},
+  {id:43,name:'Зелье',kind:'consumable',model:'bottle-live',modelColor:9},
+  {id:44,name:'Книга',kind:'consumable',model:'book-live',teaches:{abilityId:3,rank:1}},
+  {id:45,name:'Ткань',kind:'material',model:'cloth-live',modelColor:10}
+ ];
+ sim.contentPacks={installations:[{enabled:false,entries:{items:{retired:42}}}]};
+ const material={count:8,seed:3,kind:'material'},rows=generateData(sim,'items',material);
+ const plan=prepareDataPlan(mmos,'items',rows,material);
+ assert.ok(plan.calibrated.some(r=>r.extra.itemLook.model==='ore-live'));
+ assert.ok(plan.calibrated.some(r=>r.extra.itemLook.model==='cloth-live'));
+ for(const r of plan.calibrated)assert.equal(r.extra.itemLook.model,r.name.startsWith('Руда')?'ore-live':'cloth-live');
+ const potion={count:3,seed:8,kind:'consumable'},pots=prepareDataPlan(mmos,'items',generateData(sim,'items',potion),potion);
+ assert.ok(pots.calibrated.every(r=>r.extra.itemLook.model==='bottle-live'));
+});
+test('a level bundle shares set colours; node models are taken from the independent live catalogue',()=>{
+ const {sim,mmos}=fixture();mockGearPlanner(mmos);
+ mmos.state.store={getState:()=>({nodeModels:[{id:'ore-live',name:'Ore',surface:'land'},{id:'fish-live',name:'Fish',surface:'water'}]})};
+ const opt={seed:parseInt('gsn5v0',36),level:1,levelMax:5,skipExisting:true},build=()=>levelRows(sim,opt),rows=build();
+ const plan=prepareBatchPlan(mmos,rows,build);
+ for(const set of plan.calibrated.filter(r=>r.catalog==='gearSets')){
+  assert.ok(set.extra.pieceLooks.every((look,i)=>look.model.startsWith('verified-'+set.extra.pieces[i].slot)));
+  // Main and secondary same-armament pieces can acquire a different unique
+  // thematic word at name allocation; ordinary pieces share the theme.
+  assert.equal(set.extra.pieceLooks[0].color,set.extra.pieceLooks[1].color);
+ }
+ const gather=plan.calibrated.find(r=>r.extra.gather);
+ assert.equal(gather.extra.gatherLook.modelId,'ore-live');
+ const result=commitDataPlan(mmos,plan),g=sim.professions.defs.find(p=>p.id===result.professions[0]).gatherables[0];
+ assert.equal(g.modelId,'ore-live');assert.equal(g.color,gather.extra.gatherLook.color);
+ const item=sim.items.defs.find(i=>i.id===g.itemId);assert.equal(item.modelColor,gather.extra.resourceLook.color);
+ assert.ok(sim.mobDefs.defs.filter(m=>result.mobs.includes(m.id)).every(m=>m.body&&m.color===thematicColor(m.name,m.body)));
+});
+test('unsupported cosmetic fields retain new item and report fallback, without weakening strict stat checks',()=>{
+ const {sim,mmos}=fixture(),opt={count:3,seed:9,kind:'gear',a:'1',level:3};
+ mockGearPlanner(mmos);
+ const original=mmos.game.updateItem;
+ mmos.game.updateItem=(id,p)=>{const {model,modelColor,...mechanics}=p;return original(id,mechanics);};
+ const rows=generateData(sim,'items',opt),result=commitDataPlan(mmos,prepareDataPlan(mmos,'items',rows,opt));
+ assert.equal(result.items.length,3);assert.ok(result.balanceNotes.filter(n=>n.includes('не подтвердила часть внешности')).length===3);
+ const old=structuredClone(sim),next={...opt,seed:13,skipExisting:true};
+ mmos.game.updateItem=(id,p)=>{original(id,p);if(p.modelColor!==undefined)original(id,{classIds:null});};
+ assert.throws(()=>commitDataPlan(mmos,prepareDataPlan(mmos,'items',generateData(sim,'items',next),next)),/classIds/);
+ assert.deepEqual(sim,old);
+});
+test('visual plan must still match at commit; model changes invalidate the preview before writes',()=>{
+ const {sim,mmos,writes}=fixture(),opt={count:1,seed:8,kind:'gear',a:'1',level:2};
+ mockGearPlanner(mmos);const plan=prepareDataPlan(mmos,'items',generateData(sim,'items',opt),opt);
+ const original=mmos.game.previewGearPlan;
+ mmos.game.previewGearPlan=o=>{const p=original(o);p.cells[0].model='different-prop';return p;};
+ assert.throws(()=>commitDataPlan(mmos,plan),/Предпросмотр устарел/);assert.equal(writes(),0);
+});
+import {mobBodyLabels,thematicColor,paletteForName} from '../Mod Content Generator V0.7.1/appearance.js';

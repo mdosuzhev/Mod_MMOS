@@ -1,3 +1,4 @@
+import {mobConcept,mobLook,materialName} from './appearance.js';
 import {normalizeRowNames,createNameAllocator,cleanName} from './names.js';
 // Independent, deterministic, non-spatial content drafts. No API writes in this file.
 export const dataTabs=[
@@ -75,8 +76,8 @@ function requireUnlock(sim,flag){if(flag&&sim.unlocks?.[flag]===false)throw Erro
 const stems=['Севера','Сумерек','Пепла','Рун','Дозора','Луны','Меди','Янтаря','Тишины','Грозы','Рубежей','Ветра'];
 const nouns={mobs:['разведчик','страж','скиталец','ловчий','налётчик'],mounts:['скакун','путник','верховой зверь','рысак'],pets:['спутник','хранитель','союзник','дозорный'],reputations:['Круг','Орден','Союз','Братство'],professions:['Промысел','Искусство','Школа','Ремесло'],titles:['Хранитель','Странник','Следопыт','Защитник','Искатель'],gearSets:['Рубеж','Дозор','Заря','Предел']};
 export function gearLabel(p){
- if(p.slot==='head')return 'Шлем';
- if(p.slot==='armor')return 'Доспех';
+ if(p.slot==='head')return ({cloth:'Капюшон',light:'Шлем',medium:'Шлем',heavy:'Шлем'})[p.armorType]||'Шлем';
+ if(p.slot==='armor')return ({cloth:'Одеяние',light:'Куртка',medium:'Кираса',heavy:'Латы'})[p.armorType]||'Доспех';
  return ({sword:'Меч',dagger:'Кинжал',axe:'Топор',mace:'Булава',staff:'Посох',wand:'Жезл',bow:'Лук',crossbow:'Арбалет',shield:'Щит',spear:'Копьё',fist:'Кастет',book:'Гримуар',orb:'Сфера',gun:'Ружьё',polearm:'Алебарда'})[p.armamentType]||(p.slot==='offhand'?'Защитный предмет':'Оружие');
 }
 export function gearDraft(sim,roleClass,ability,level,i,rnd,slotWanted,rarity){
@@ -113,7 +114,8 @@ export function generateData(sim,mode,opt){
    if(ability){requireUnlock(sim,'mobAbilities');if(ability.wielder!=='mob')throw Error('Выберите способность моба.');}
    if(item){requireUnlock(sim,'items');if(!usableItem(item))throw Error('Этот предмет нельзя положить в обычную добычу.');}
    if(rep)requireUnlock(sim,'reputations');if(mount)requireUnlock(sim,'stables');if(pet)requireUnlock(sim,'pets');
-   patch={name,attackStyle:mobStyle,attackRange:mobStyle==='melee'?2:8,abilityIds:ability?[ability.id]:[],dropTable:[...(item?[{itemId:item.id,chance:20,qtyMin:1,qtyMax:1}]:[]),...(mount?[{itemId:-2,mountId:mount.id,chance:1}]:[]),...(pet?[{itemId:-4,petId:pet.id,chance:2}]:[])],reputationRewards:rep?[{reputationId:rep.id,amount:5}]:[]};
+   const look=mobConcept(mobStyle,opt.seed,'mobs-'+i);name=look.name;
+   patch={name,body:look.body,attackStyle:mobStyle,attackRange:mobStyle==='melee'?2:8,abilityIds:ability?[ability.id]:[],dropTable:[...(item?[{itemId:item.id,chance:20,qtyMin:1,qtyMax:1}]:[]),...(mount?[{itemId:-2,mountId:mount.id,chance:1}]:[]),...(pet?[{itemId:-4,petId:pet.id,chance:2}]:[])],reputationRewards:rep?[{reputationId:rep.id,amount:5}]:[]};
    extra={ability:ability?.name,item:item?.name,reputation:rep?.name,mount:mount?.name,pet:pet?.name,...(a==='random'?{randomAbility:{seed:Math.floor(rnd()*4294967296),style:mobStyle,level}}:{})};
   }else if(mode==='mounts'){
    const template=definitions(sim,'mounts').find(m=>m.tier===1);
@@ -131,9 +133,9 @@ export function generateData(sim,mode,opt){
     const effective=sub?{...cls,armorType:sub.armorType||cls.armorType,armamentTypes:sub.armamentTypes||cls.armamentTypes,availableRoles:sub.role?[sub.role]:cls.availableRoles}:cls;
     patch=gearDraft(sim,effective,ability,level,i,rnd,undefined,opt.quality);if(sub)patch.subclassIds=[sub.id];name=makeName(gearLabel(patch)+' '+stem);
     extra={class:cls?.name,subclass:sub?.name,ability:ability?.name};
-   }else if(chosen==='material'){name=makeName(['Руда','Ткань','Кожа','Самоцвет'][i%4]+' '+stem);patch={kind:chosen,stackSize:20,healAmount:0,quality:0,vendorPriceAuto:false,vendorPrice:Math.max(1,Math.round(level*1.5)),vendorSellable:true};}
+   }else if(chosen==='material'){name=materialName(definitions(sim,'items'),stem,i);patch={kind:chosen,stackSize:20,healAmount:0,quality:0,vendorPriceAuto:false,vendorPrice:Math.max(1,Math.round(level*1.5)),vendorSellable:true};}
    else if(chosen==='consumable'){name=makeName('Эликсир '+stem);patch={kind:chosen,stackSize:10,healAmount:10+level*3,quality:0,vendorPriceAuto:true,vendorSellable:true};}
-   else if(chosen==='questItem'){name=makeName('Знак '+stem);patch={kind:chosen,stackSize:20,healAmount:0,quality:0,vendorSellable:false};}
+   else if(chosen==='questItem'){name=makeName('Артефакт '+stem);patch={kind:chosen,stackSize:20,healAmount:0,quality:0,vendorSellable:false};}
    else throw Error('Тип предмета неизвестен.');
    patch.name=name;extra.designLevel=level;
   }else if(mode==='gearSets'){
@@ -206,5 +208,5 @@ export function generateData(sim,mode,opt){
   out.push({key:mode+'-'+i,name,patch,extra});
  }
  const naming=worldNameAllocator(sim,opt);
- return out.slice(Math.max(0,Number(opt.skip)||0)).map(r=>normalizeRowNames(r,mode,naming));
+ return out.slice(Math.max(0,Number(opt.skip)||0)).map(r=>{const named=normalizeRowNames(r,mode,naming);return mode==='mobs'?{...named,patch:mobLook(named.patch)}:named;});
 }

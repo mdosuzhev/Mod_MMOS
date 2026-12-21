@@ -1,3 +1,4 @@
+import {mobConcept,mobLook,thematicColor} from './appearance.js';
 import {normalizeRowNames,nameTheme} from './names.js';
 import {definitions,rawDefinitions,gearDraft,gearLabel,activeWeapons,giverList,symbolPrims24,worldNameAllocator} from './data.js';
 import {generateClasses,generateStandaloneAbilities,generateSubclassDrafts,generateRaces} from './generator.js';
@@ -61,7 +62,7 @@ export function expandDataRows(mode,rows,sim={},opt={}){
   const {seed,level,style}=r.extra.randomAbility;
   const a=generateStandaloneAbilities(1,seed,{wielder:'mob',style,minLevel:level,maxLevel:level,label:r.name})[0];
   const key=r.key+'-skill',out=[],icon=addSymbol(out,key+'-symbol',a.name,seed);
-  out.push(row('abilities',key,a.name,abilityPatch(a,style,0x789bc1,icon,null)));
+  out.push(row('abilities',key,a.name,abilityPatch(a,style,r.patch.color??0x789bc1,icon,null)));
   const named=out.map(x=>normalizeRowNames(x,x.catalog,naming));
   named.push({...r,catalog:mode,patch:{...r.patch,abilityIds:[ref(key)]}});
   return named;
@@ -115,11 +116,11 @@ export function levelRows(sim,opt){
  // Assign every new piece at least one loot source; no map placements are created.
  const numMobs=Math.max(3,Math.ceil(gearKeys.length/5));
  for(let i=0;i<numMobs;i++){
-  const style=['melee','ranged','magic'][Math.floor(rnd()*3)],level=low+i%(high-low+1),key='mob-'+i,n=['Разведчик','Страж','Скиталец','Ловчий','Налётчик'][i%5]+' '+nameTheme(seed,tag+'|'+key);
+  const style=['melee','ranged','magic'][Math.floor(rnd()*3)],level=low+i%(high-low+1),key='mob-'+i,look=mobConcept(style,seed,tag+'|'+key),n=look.name;
   const a=generateStandaloneAbilities(1,Math.floor(rnd()*4294967296),{wielder:'mob',style,minLevel:level,maxLevel:level,label:name(n)})[0];
-  const icon=addSymbol(rows,key+'-symbol',a.name,seed);rows.push(row('abilities',key+'-skill',a.name,abilityPatch(a,style,0x789bc1,icon,null)));
+  const icon=addSymbol(rows,key+'-symbol',a.name,seed);rows.push(row('abilities',key+'-skill',a.name,abilityPatch(a,style,thematicColor(n,look.body),icon,null)));
   const loot=gearKeys.filter((_,j)=>j%numMobs===i).map(k=>({itemId:ref(k),chance:10,qtyMin:1,qtyMax:1}));
-  put('mobs',key,n,{attackStyle:style,attackRange:style==='melee'?2:8,abilityIds:[ref(key+'-skill')],dropTable:[...loot,{itemId:potion,chance:25,qtyMin:1,qtyMax:1},{itemId:mana,chance:15,qtyMin:1,qtyMax:1},{itemId:ref('resource'),chance:30,qtyMin:1,qtyMax:1},...(i===0&&mount?[{itemId:-2,mountId:mount,chance:1}]:[]),...(i===0&&pet?[{itemId:-4,petId:pet,chance:2}]:[])],reputationRewards:[{reputationId:rep,amount:5}]});
+  put('mobs',key,n,{body:look.body,attackStyle:style,attackRange:style==='melee'?2:8,abilityIds:[ref(key+'-skill')],dropTable:[...loot,{itemId:potion,chance:25,qtyMin:1,qtyMax:1},{itemId:mana,chance:15,qtyMin:1,qtyMax:1},{itemId:ref('resource'),chance:30,qtyMin:1,qtyMax:1},...(i===0&&mount?[{itemId:-2,mountId:mount,chance:1}]:[]),...(i===0&&pet?[{itemId:-4,petId:pet,chance:2}]:[])],reputationRewards:[{reputationId:rep,amount:5}]});
  }
  const givers=giverList(sim);
  const giver=opt.giver==='none'?null:opt.giver&&opt.giver!=='auto'?givers.find(g=>g.kind+':'+g.id===opt.giver):givers[0];
@@ -135,7 +136,8 @@ export function levelRows(sim,opt){
    const output=itemNames.get(recipe.outputItemId?.$ref);
    return output?{...recipe,name:'Изготовление: '+output}:recipe;
   })}};
-  const named=normalizeRowNames(r,r.catalog,naming);
+  let named=normalizeRowNames(r,r.catalog,naming);
+  if(r.catalog==='mobs')named={...named,patch:mobLook(named.patch)};
   if(r.catalog==='items')itemNames.set(r.key,named.name);
   for(const [i,piece] of (named.extra.pieces||[]).entries())itemNames.set(named.extra.pieceKeys[i],piece.name);
   return named;
