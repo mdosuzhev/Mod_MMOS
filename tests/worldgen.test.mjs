@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildSpatialDraft,prepareSpatial,commitSpatial,validateBlueprint} from '../Mod Content Generator V0.8.3/worldgen.js';
+import {buildSpatialDraft,prepareSpatial,commitSpatial,validateBlueprint,editorTarget} from '../Mod Content Generator V0.8.4/worldgen.js';
 function fixture({wireItem='item',wireTag=null,exemplar=false}={}){
  const sim={stats:{worldW:100,worldH:100,maxLevel:60},unlocks:{dungeons:true,raids:true,arenas:true,pvp:true},zones:[],grid:{width:100,height:140,isWalkable:(x,y)=>x>=0&&y>=0&&x<100&&y<100,terrainAt:()=>1},mobDefs:{defs:[{id:7,name:'Волк',dropTable:[{itemId:40,chance:10}]},{id:8,name:'Голем',dropTable:[]}]},items:{defs:[{id:40,name:'Лук Пепла',kind:'gear',minLevel:2,quality:1},{id:41,name:'Меч Дозора',kind:'gear',minLevel:4,quality:2},{id:42,name:'Руда',kind:'gatherable',quality:0},{id:43,name:'Хвост',kind:'gear',minLevel:30}]},professions:{defs:[{id:3,name:'Горное дело',gatherables:[{id:5,itemId:42,name:'Руда',requiredLevel:2}]}]},instances:[],pvpMaps:{defs:[]},settlements:[],npcs:[],mobSpawners:[],gatherNodes:[]};
  const game={};let writes=0,zoneId=0,pvpId=100;
- const store={getState:()=>({zones:sim.zones.map(z=>({...z,id:'Z'+z.id})),levelCap:60,activeRealmId:null,pendingContentTemplates:[]})};
+ const ui={editingInstanceId:null,pendingContentTemplates:[],instances:[]};
+ const store={getState:()=>({...ui,zones:sim.zones.map(z=>({...z,id:'Z'+z.id})),levelCap:60,activeRealmId:null})};
  game.createZone=points=>{writes++;sim.zones.push({id:++zoneId,name:'New',points:structuredClone(points),minLevel:1,maxLevel:5,pvpEnabled:false});return true;};
  game.updateZone=(id,p)=>{writes++;Object.assign(sim.zones.find(z=>'Z'+z.id===id),structuredClone(p));};
  game.deleteZone=id=>{writes++;sim.zones=sim.zones.filter(z=>'Z'+z.id!==id);};
@@ -37,7 +38,7 @@ function fixture({wireItem='item',wireTag=null,exemplar=false}={}){
   return {plan:{defs,linked,warnings:[],collections:[],instanceTemplates,deferredInstanceQuestBindings:[]},preview:{catalogs:[]}};
  };
  game.commitContentPackImport=plan=>{writes++;const created=[];for(const e of plan.defs.pvpMaps||[]){sim.pvpMaps.defs.push(e.def);created.push(e.id);pvpId++;}return {catalogs:{pvpMaps:{created}},instanceTemplates:plan.instanceTemplates};};
- return {sim,mmos:{state:{sim,store},game},writes:()=>writes};
+ return {sim,ui,mmos:{state:{sim,store},game},writes:()=>writes};
 }
 const opts={level:1,levelMax:5,zoneSize:24,count:2,seed:42};
 test('zone selection is deterministic, disjoint, bounded to mainland and only writes on confirmation',()=>{
@@ -154,4 +155,70 @@ test('native planner moving a camp to another integer cell still blocks import',
  mmos.game.planContentPackImport=(raw,o)=>{const p=original(raw,o);const s=p.plan?.instanceTemplates[0]?.template.blueprint.spawners[0];if(s)s.x++;return p;};
  assert.throws(()=>prepareSpatial(mmos,draft),/лагерь #1: x/);
  assert.equal(writes(),0);
+});
+
+test('regression: volatile exporter metadata does not invalidate already checked spatial JSON',()=>{
+ for(const kind of ['dungeon','raid','arena']){
+  const {mmos,writes}=fixture(),exp=mmos.game.exportContentPack,plan=mmos.game.planContentPackImport;
+  let exports=0,raws=[];
+  mmos.game.exportContentPack=(...args)=>{const res=exp(...args),body=JSON.parse(res.json);body.exportedAt=++exports;return {...res,json:JSON.stringify(body)};};
+  mmos.game.planContentPackImport=(raw,options)=>{raws.push(raw);return plan(raw,options);};
+  const p=prepareSpatial(mmos,buildSpatialDraft(mmos,{...opts,kind,count:1})),n=exports;
+  assert.equal(writes(),0);
+  assert.equal(commitSpatial(mmos,p).count,1);
+  assert.equal(exports,n);assert.equal(raws.at(-1),p.raw);
+ }
+});
+test('revalidation still rejects changed binding, geometry, and tampered JSON',()=>{
+ for(const issue of ['binding','geometry','raw']){
+  const {mmos,writes}=fixture(),native=mmos.game.planContentPackImport;
+  const p=prepareSpatial(mmos,buildSpatialDraft(mmos,{...opts,kind:'dungeon',count:1}));
+  if(issue==='raw')p.raw+=' ';
+  else mmos.game.planContentPackImport=(raw,options)=>{const r=native(raw,options);if(issue==='binding')r.plan.linked.mobs[0].id=901;else r.plan.instanceTemplates[0].template.blueprint.spawners[0].x++;return r;};
+  assert.throws(()=>commitSpatial(mmos,p),/План устарел|больше не подходит/);assert.equal(writes(),0);
+ }
+});
+function editorFixture(){
+ const f=fixture(),{mmos,sim,ui}=f;
+ const old=buildSpatialDraft(mmos,{...opts,kind:'dungeon',count:1,seed:10}).rows[0];
+ sim.instances.push({...old,id:0,status:'closed',name:'Existing dungeon',x:20,y:20});
+ ui.editingInstanceId=0;ui.instances=[{id:0,status:'closed',activeRuns:0,playersInside:0,queued:0,sizeClass:0}];
+ let applied=[];
+ const commit=mmos.game.commitContentPackImport;
+ mmos.game.commitContentPackImport=plan=>{const result=commit(plan);
+  for(const t of result.instanceTemplates)ui.pendingContentTemplates.push({key:t.key+'-new',bindKey:t.key,template:structuredClone(t.template),bindings:[]});
+  return result;
+ };
+ mmos.game.applyContentTemplate=(id,key)=>{const t=ui.pendingContentTemplates.find(x=>x.key===key);if(!t)return false;applied.push([id,key]);Object.assign(sim.instances.find(x=>x.id===id),structuredClone(t.template));return true;};
+ return {...f,applied};
+}
+test('editor target: use checked template on the same closed dungeon only, including id zero and collision in tray',()=>{
+ const {mmos,sim,ui,applied,writes}=editorFixture(),target=editorTarget(mmos);
+ const d=buildSpatialDraft(mmos,{...opts,kind:'dungeon',count:1}),p=prepareSpatial(mmos,d,target);
+ ui.pendingContentTemplates.push({key:p.keys[0],bindKey:p.keys[0],template:{name:'unrelated'},bindings:[]});
+ assert.equal(writes(),0);assert.equal(applied.length,0);
+ const result=commitSpatial(mmos,p);
+ assert.equal(result.applied,true);assert.deepEqual(applied,[[0,p.keys[0]+'-new']]);
+ assert.equal(sim.instances[0].name,d.rows[0].name);assert.equal(sim.instances[0].x,20);
+});
+test('editor target: refusal if opened, modified, switched, busy or wrong size',()=>{
+ for(const issue of ['open','changed','switched','busy','size']){
+  const {mmos,sim,ui,applied,writes}=editorFixture(),target=editorTarget(mmos);
+  const draft=buildSpatialDraft(mmos,{...opts,kind:'dungeon',count:1});
+  if(issue==='size'){sim.instances[0].sizeClass=1;assert.throws(()=>prepareSpatial(mmos,draft,editorTarget(mmos)),/того же типа и размера/);continue;}
+  const p=prepareSpatial(mmos,draft,target);
+  if(issue==='open')ui.instances[0].status='open';
+  else if(issue==='changed')sim.instances[0].blueprint.ground[0]=7;
+  else if(issue==='switched')ui.editingInstanceId=null;
+  else ui.instances[0].activeRuns=1;
+  assert.throws(()=>commitSpatial(mmos,p),/изменилось|Закройте/);
+  assert.equal(writes(),0);assert.equal(applied.length,0);
+ }
+});
+test('editor fallback: no pending template means no automatic replacement',()=>{
+ const {mmos,sim,ui,applied}=editorFixture(),draft=buildSpatialDraft(mmos,{...opts,kind:'dungeon',count:1}),p=prepareSpatial(mmos,draft,editorTarget(mmos));
+ const native=mmos.game.commitContentPackImport;
+ mmos.game.commitContentPackImport=plan=>{const r=native(plan);ui.pendingContentTemplates=[];return r;};
+ const result=commitSpatial(mmos,p);
+ assert.equal(applied.length,0);assert.equal(sim.instances[0].name,'Existing dungeon');assert.match(result.notes,/Автоматическая замена не выполнялась/);
 });

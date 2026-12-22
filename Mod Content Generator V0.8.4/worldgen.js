@@ -332,14 +332,42 @@ function planPack(mmos,draft){
  }
  fail('Игра не подтвердила формат пространственного пакета. '+(mismatch?'Формат принят, но игра изменила параметры или не подтвердила связи: '+mismatch:errors.find(e=>e.includes('.drops['))||errors.find(e=>e.includes('.drops'))||errors[0]||'Связи, размеры или параметры изменились в плане.')+(mismatch?' Изменения не внесены.':' Создайте один пробный '+(arena?'макет арены':'портал с мобом/добычей')+' в редакторе и повторите проверку.'));
 }
-export function prepareSpatial(mmos,draft){
+// Keep the exact native JSON that was checked. Exports can contain volatile
+// metadata, and the native plan itself is a short-lived reservation token.
+export function editorTarget(mmos){
+ const ui=getUi(mmos),id=ui.editingInstanceId;
+ if(id==null)return null;
+ const row=instances(mmos.state.sim).find(x=>x.id===id);
+ if(!row||!['dungeon','raid'].includes(row.kind))return null;
+ const snap=list(ui.instances).find(x=>x.id===id);
+ const sizeClass=row.sizeClass??snap?.sizeClass??(row.kind==='raid'?1:0);
+ const status=snap?.status??row.status??'open';
+ // Only mutable authoring data, not changing live ratings or simulation clocks.
+ const signature=fingerprint([row.id,row.kind,row.name,row.description,row.color,row.x,row.y,
+  row.minLevel,row.entryFee,row.recommendedParty,row.lockoutDays,row.lockoutMode,sizeClass,
+  row.bgTheme,row.wallTheme,row.portalSkin,row.gearRequirement,row.modifierOptIn,row.blueprint]);
+ return {id,kind:row.kind,name:row.name,level:row.minLevel||1,sizeClass,status,
+  busy:(snap?.activeRuns||0)>0||(snap?.playersInside||0)>0||(snap?.queued||0)>0,
+  variant:!!row.difficultyTier,signature};
+}
+function requireTarget(mmos,target,draft){
+ if(!target)return null;
+ const live=editorTarget(mmos);
+ if(!live||live.id!==target.id||live.signature!==target.signature)fail('Редактируемое подземелье изменилось. Сгенерируйте план заново.');
+ if(live.status!=='closed'||live.busy||live.variant)fail('Закройте подземелье/рейд перед заменой; в нём не должно быть очереди, активных забегов или игроков. Варианты сложности не заменяются.');
+ if(draft.rows.length!==1||draft.opt.kind!==live.kind||draft.rows[0].sizeClass!==live.sizeClass)fail('Для открытого инстанса нужен один шаблон того же типа и размера.');
+ if(typeof mmos.game.applyContentTemplate!=='function')fail('Эта версия MMOS не предоставляет применение шаблона к открытому инстансу.');
+ return live;
+}
+export function prepareSpatial(mmos,draft,target=null){
  const fresh=buildSpatialDraft(mmos,draft.opt);
  if(!same(fresh,draft))fail('Мир или параметры изменились. Сгенерируйте план заново.');
+ requireTarget(mmos,target,draft);
  if(draft.opt.kind==='zone'){
   for(const k of ['createZone','updateZone','deleteZone'])if(typeof mmos.game[k]!=='function')fail('Отсутствует API '+k);
   return {draft,signature:fingerprint(draft)};
  }
- const p=planPack(mmos,draft);return {draft,...p,signature:fingerprint([draft,p.raw])};
+ const p=planPack(mmos,draft);return {draft,...p,target,signature:fingerprint([draft,p.raw,target])};
 }
 function zoneUiId(mmos,z){
  const match=list(getUi(mmos).zones).find(s=>same(s.points,z.points));
@@ -367,19 +395,43 @@ function commitZones(mmos,rows){
  }
 }
 export function commitSpatial(mmos,prepared){
- const fresh=prepareSpatial(mmos,prepared.draft);
- if(fresh.signature!==prepared.signature)fail('План устарел. Повторите проверку.');
- if(fresh.draft.opt.kind==='zone')return commitZones(mmos,fresh.draft.rows);
- const result=mmos.game.commitContentPackImport(fresh.plan,{applyMenuSettings:false});
+ const {draft,raw,target=null}=prepared;
+ const rebuilt=buildSpatialDraft(mmos,draft.opt);
+ if(!same(rebuilt,draft))fail('Мир или параметры изменились. Сгенерируйте план заново.');
+ if(draft.opt.kind==='zone'){
+  if(prepared.signature!==fingerprint(draft))fail('План устарел. Повторите проверку.');
+  return commitZones(mmos,draft.rows);
+ }
+ if(prepared.signature!==fingerprint([draft,raw,target]))fail('План устарел. Повторите проверку.');
+ requireTarget(mmos,target,draft);
+ // Revalidate the checked bytes, not a freshly exported pack.
+ const {rows}=draft;
+ const current=mmos.game.planContentPackImport(raw,{matchMode:'smart'});
+ const mismatch=spatialImportMismatch(current,rows,prepared.keys,prepared.bindings);
+ if(mismatch)fail('Проверенный план больше не подходит: '+mismatch+' Повторите проверку.');
+ const prior=new Set(list(getUi(mmos).pendingContentTemplates).map(x=>x.key));
+ const result=mmos.game.commitContentPackImport(current.plan,{applyMenuSettings:false});
  if(!result||result.errors?.length)fail('Импорт отклонён: '+JSON.stringify(result?.errors||[]));
- const arena=fresh.draft.opt.kind==='arena';
- if(arena){
+ if(draft.opt.kind==='arena'){
   const ids=list(result.catalogs?.pvpMaps?.created);
-  if(ids.length!==fresh.rows.length||ids.some(id=>!activeMaps(mmos.state.sim).some(m=>m.id===id&&m.status==='closed')))fail('Игра не подтвердила создание закрытых арен. Проверьте редактор PvP.');
+  if(ids.length!==rows.length||ids.some(id=>!activeMaps(mmos.state.sim).some(m=>m.id===id&&m.status==='closed')))fail('Игра не подтвердила создание закрытых арен. Проверьте редактор PvP.');
   return {kind:'arena',count:ids.length,notes:'Арены созданы закрытыми. Проверьте карту и вручную добавьте её в плейлист PvP.'};
  }
  const templates=list(result.instanceTemplates);
- if(templates.length!==fresh.rows.length)fail('Игра не подтвердила шаблоны инстансов.');
- const tray=list(getUi(mmos).pendingContentTemplates),ready=templates.every(t=>tray.some(x=>x.bindKey===t.key||x.key===t.key));
- return {kind:fresh.draft.opt.kind,count:templates.length,raw:fresh.raw,notes:ready?'Шаблоны добавлены в очередь размещения. Поставьте порталы штатным редактором.':'Штатный импорт вернул шаблоны, но не подтвердил очередь размещения. Скопируйте проверенный JSON ниже в файл .json и импортируйте его штатным окном Content Packs, затем поставьте порталы. В мире новые порталы ещё не появились.'};
+ if(templates.length!==rows.length||!templates.every(t=>prepared.keys.includes(t.key)))fail('Игра не подтвердила шаблоны инстансов.');
+ const tray=list(getUi(mmos).pendingContentTemplates),newTray=tray.filter(x=>!prior.has(x.key));
+ const candidates=t=>newTray.filter(x=>x.bindKey===t.key||x.key===t.key);
+ const ready=templates.every(t=>candidates(t).length===1);
+ if(target&&ready){
+  requireTarget(mmos,target,draft);
+  const entry=candidates(templates[0])[0];
+  if(!same(entry.template,templates[0].template))fail('Импортированный шаблон в очереди отличается от проверенного. Подземелье не заменено.');
+  if(!mmos.game.applyContentTemplate(target.id,entry.key))return {kind:draft.opt.kind,count:1,raw,notes:'Шаблон импортирован, но редактор не подтвердил его применение. Подземелье не подтверждено; проверьте очередь шаблонов.'};
+  const applied=instances(mmos.state.sim).find(x=>x.id===target.id);
+  const liveCheck=applied&&spatialImportMismatch({plan:{defs:{},linked:current.plan.linked,instanceTemplates:[{key:prepared.keys[0],template:applied}]},preview:{catalogs:[]}},rows,prepared.keys,prepared.bindings);
+  if(!applied||liveCheck)
+   return {kind:draft.opt.kind,count:1,raw,notes:'Игра приняла применение, но точное состояние карты не подтверждено. Проверьте открытый инстанс (при необходимости восстановите копию сохранения).'};
+  return {kind:draft.opt.kind,count:1,raw,applied:true,notes:'Шаблон применён к открытому инстансу. Проверьте геометрию, лагеря, босса и добычу в редакторе перед открытием для игроков.'};
+ }
+ return {kind:draft.opt.kind,count:templates.length,raw,notes:ready?'Шаблоны добавлены в очередь размещения. Поставьте порталы штатным редактором.':'Штатный импорт вернул шаблоны, но не подтвердил очередь размещения. Скопируйте проверенный JSON ниже в файл .json и импортируйте его штатным окном Content Packs. '+(target?'Затем примените шаблон к выбранному закрытому инстансу штатным редактором. Автоматическая замена не выполнялась.':'Затем поставьте порталы. В мире новые порталы ещё не появились.')};
 }
