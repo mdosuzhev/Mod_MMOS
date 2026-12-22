@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildSpatialDraft,prepareSpatial,commitSpatial,validateBlueprint,editorTarget} from '../Mod Content Generator V0.8.4/worldgen.js';
+import {buildSpatialDraft,prepareSpatial,commitSpatial,validateBlueprint,editorTarget} from '../Mod Content Generator V0.8.5/worldgen.js';
 function fixture({wireItem='item',wireTag=null,exemplar=false}={}){
  const sim={stats:{worldW:100,worldH:100,maxLevel:60},unlocks:{dungeons:true,raids:true,arenas:true,pvp:true},zones:[],grid:{width:100,height:140,isWalkable:(x,y)=>x>=0&&y>=0&&x<100&&y<100,terrainAt:()=>1},mobDefs:{defs:[{id:7,name:'Волк',dropTable:[{itemId:40,chance:10}]},{id:8,name:'Голем',dropTable:[]}]},items:{defs:[{id:40,name:'Лук Пепла',kind:'gear',minLevel:2,quality:1},{id:41,name:'Меч Дозора',kind:'gear',minLevel:4,quality:2},{id:42,name:'Руда',kind:'gatherable',quality:0},{id:43,name:'Хвост',kind:'gear',minLevel:30}]},professions:{defs:[{id:3,name:'Горное дело',gatherables:[{id:5,itemId:42,name:'Руда',requiredLevel:2}]}]},instances:[],pvpMaps:{defs:[]},settlements:[],npcs:[],mobSpawners:[],gatherNodes:[]};
  const game={};let writes=0,zoneId=0,pvpId=100;
@@ -221,4 +221,78 @@ test('editor fallback: no pending template means no automatic replacement',()=>{
  mmos.game.commitContentPackImport=plan=>{const r=native(plan);ui.pendingContentTemplates=[];return r;};
  const result=commitSpatial(mmos,p);
  assert.equal(applied.length,0);assert.equal(sim.instances[0].name,'Existing dungeon');assert.match(result.notes,/Автоматическая замена не выполнялась/);
+});
+
+test('PvE balance: deterministic 24/42 decorations, more encounters, three monotone profiles, no shared mob mutation',async()=>{
+ const {dungeonBalanceSummary}=await import('../Mod Content Generator V0.8.5/dungeonBalance.js');
+ for(const kind of ['dungeon','raid']){
+  const {mmos,sim}=fixture();sim.unlocks.mobChampions=true;sim.unlocks.townDecor=true;sim.unlocks.spookyTheme=true;sim.unlocks.dungeonDressing=true;
+  const before=structuredClone(sim.mobDefs),summaries=[];
+  for(const difficulty of ['relaxed','normal','hard']){
+   const draft=buildSpatialDraft(mmos,{...opts,kind,count:1,difficulty});
+   assert.deepEqual(draft,buildSpatialDraft(mmos,{...opts,kind,count:1,difficulty}));
+   const row=draft.rows[0],b=row.blueprint,summary=dungeonBalanceSummary(row,sim.items.defs,draft.opt);
+   summaries.push(summary);assert.equal(summary.decor,kind==='raid'?42:24);assert.equal(summary.camps,kind==='raid'?13:5);
+   assert.ok(summary.mobs>(kind==='raid'?28:7));assert.ok(summary.elites>0);assert.ok(summary.estimatedLoot<=summary.lootBudget+.01);
+   assert.ok(b.spawners.every(s=>s.minLevel>=1&&s.maxLevel<=5&&!s.respawnEnabled&&s.autoDamageMult<=1.5));
+   assert.ok(b.spawners.filter(s=>s.isBoss).every(s=>s.healthMult>=4.5&&s.maxMobs===1&&s.dropTable.length));
+  }
+  assert.ok(summaries[0].healthBudget<summaries[1].healthBudget&&summaries[1].healthBudget<summaries[2].healthBudget);
+  assert.deepEqual(sim.mobDefs,before);
+ }
+});
+test('all seeds fill balanced decorations with distinct reachable floor cells, respecting locked decor and champions',()=>{
+ const {mmos,sim}=fixture();Object.assign(sim.unlocks,{mobChampions:false,townDecor:false,spookyTheme:false,dungeonDressing:false,infernalTheme:false});
+ const free=new Set(['boulder','bush','flowerTuft','tree','cactus']);
+ for(const kind of ['dungeon','raid'])for(let seed=0;seed<64;seed++){
+  const row=buildSpatialDraft(mmos,{...opts,kind,count:1,seed}).rows[0],b=row.blueprint;
+  assert.equal(b.decor.length,kind==='raid'?42:24);
+  assert.equal(new Set(b.decor.map(d=>d.x+','+d.y)).size,b.decor.length);
+  assert.ok(b.decor.every(d=>free.has(d.kind)&&b.ground[d.y*b.width+d.x]===7));
+  assert.ok(b.spawners.every(s=>!s.champion));assert.ok(validateBlueprint(row));
+ }
+ sim.unlocks.townDecor=true;sim.unlocks.dungeonDressing=true;sim.unlocks.mobChampions=true;
+ const unlocked=buildSpatialDraft(mmos,{...opts,kind:'dungeon',count:1}).rows[0];
+ assert.ok(unlocked.blueprint.decor.some(d=>!free.has(d.kind)));assert.ok(unlocked.blueprint.spawners.some(s=>s.champion));
+});
+test('PvE rewards take the actual comparable fair-haul and calibrated native estimate; price movement cannot stale checked JSON',async()=>{
+ const {dungeonBalanceSummary}=await import('../Mod Content Generator V0.8.5/dungeonBalance.js');
+ const {mmos,sim,ui,writes}=fixture();
+ sim.items.defs[0].vendorPrice=10;sim.items.defs[1].vendorPrice=20;
+ sim.instances.push({id:42,name:'Reference',kind:'dungeon',minLevel:1,blueprint:{spawners:[{maxMobs:1,dropTable:[{itemId:40,chance:100}]}]}});
+ ui.instances.push({id:42,kind:'dungeon',minLevel:1,spawnerCount:1,lootValue:{ref:3,gold:20}});
+ const draft=buildSpatialDraft(mmos,{...opts,kind:'dungeon',count:1});
+ assert.equal(draft.opt.lootRefSource,'native');assert.equal(draft.opt.lootRefPerCamp,3);assert.equal(draft.opt.lootPriceScale,2);
+ const summary=dungeonBalanceSummary(draft.rows[0],sim.items.defs,draft.opt);
+ assert.equal(summary.lootBudget,15);assert.ok(summary.estimatedLoot<=15);
+ const reduced=buildSpatialDraft(mmos,{...opts,kind:'dungeon',count:1,lootPercent:50});
+ assert.equal(dungeonBalanceSummary(reduced.rows[0],sim.items.defs,reduced.opt).lootBudget,7.5);
+ const prepared=prepareSpatial(mmos,draft);ui.instances[0].lootValue.gold=33;ui.instances[0].lootValue.ref=4;
+ assert.equal(commitSpatial(mmos,prepared).count,1);assert.equal(writes(),1);
+});
+test('PvE import refuses missing decorations, moved props, changed elite/health/damage or inserted enrage',()=>{
+ for(const issue of ['decor','move','elite','health','damage','enrage']){
+  const {mmos,sim,writes}=fixture();sim.unlocks.mobChampions=true;const original=mmos.game.planContentPackImport;
+  const d=buildSpatialDraft(mmos,{...opts,kind:'dungeon',count:1});
+  mmos.game.planContentPackImport=(raw,o)=>{const p=original(raw,o),b=p.plan?.instanceTemplates[0]?.template.blueprint;
+   if(b){
+    if(issue==='decor')b.decor.pop();else if(issue==='move')b.decor[0].x++;
+    else if(issue==='elite')b.spawners.find(s=>s.champion).champion=false;
+    else if(issue==='health')delete b.spawners.find(s=>s.isBoss).healthMult;
+    else if(issue==='damage')b.spawners.find(s=>s.isBoss).autoDamageMult=4;
+    else b.spawners[0].enrage=true;
+   }
+   return p;
+  };
+  assert.throws(()=>prepareSpatial(mmos,d),/декор|флаги|healthMult|autoDamageMult/);assert.equal(writes(),0);
+ }
+});
+test('PvE balance works on exact level 1 and high level with only matching reward definitions',()=>{
+ for(const level of [1,60]){
+  const {mmos,sim}=fixture();sim.items.defs=[{id:40,name:'A',kind:'gear',minLevel:level,quality:2,vendorPrice:20}];
+  const d=buildSpatialDraft(mmos,{...opts,kind:'dungeon',level,levelMax:level,count:1});
+  assert.ok(d.rows[0].blueprint.spawners.every(s=>s.minLevel===level&&s.maxLevel===level));
+  assert.ok(d.rows[0].blueprint.spawners.find(s=>s.isBoss).dropTable.length);
+  assert.equal(prepareSpatial(mmos,d).rows.length,1);
+ }
 });

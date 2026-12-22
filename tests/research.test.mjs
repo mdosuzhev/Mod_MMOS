@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {baseRequirements,baseMissing,requirementsFor,optionRequirements,requireResearch,defaultsForResearch,researchSignature} from '../Mod Content Generator V0.8.4/research.js';
-import {generateData} from '../Mod Content Generator V0.8.4/data.js';
-import {nativeRows,levelRows} from '../Mod Content Generator V0.8.4/batch.js';
-import {activate,deactivate} from '../Mod Content Generator V0.8.4/main.js';
+import {baseRequirements,baseMissing,requirementsFor,optionRequirements,requireResearch,defaultsForResearch,researchSignature} from '../Mod Content Generator V0.8.5/research.js';
+import {generateData} from '../Mod Content Generator V0.8.5/data.js';
+import {nativeRows,levelRows} from '../Mod Content Generator V0.8.5/batch.js';
+import {activate,deactivate} from '../Mod Content Generator V0.8.5/main.js';
 
 test('base generators open independently and optional research does not lock basic content',()=>{
  const sim={unlocks:{classes:false,items:false,gear:false,professions:false,abilities:false,mobAbilities:false,pvp:false,pets:false,stables:false,dungeons:false,raids:false,arenas:false}};

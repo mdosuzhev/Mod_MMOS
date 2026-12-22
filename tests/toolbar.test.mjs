@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {findOperatorButton,findEditorToolbar,editorButtonPosition,installLaunchers} from '../Mod Content Generator V0.8.4/toolbar.js';
+import {findOperatorButton,findEditorToolbar,editorButtonPosition,installLaunchers} from '../Mod Content Generator V0.8.5/toolbar.js';
 const rect=(left,top,width,height)=>({left,top,width,height,right:left+width,bottom:top+height});
 const element=(text,r,tag='DIV',parent=null,own=false)=>({textContent:text,tagName:tag,parentElement:parent,closest:()=>own?{}:null,getBoundingClientRect:()=>r,getAttribute:()=>null});
 test('operator finds only visible registered generator launcher, not native buttons or own layer',()=>{

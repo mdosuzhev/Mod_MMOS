@@ -1,7 +1,7 @@
 // The keys are public Unlocks fields from the MMOS Mod API. No research is
 // purchased, simulated, or modified by this module.
 export const researchNames=Object.freeze({
- classes:'Классы',roles:'Боевые роли',abilities:'Способности',mobAbilities:'Способности мобов',items:'Предметы',inventory:'Инвентарь',gear:'Экипировка',professions:'Профессии',quests:'Задания',repeatableQuests:'Повторяемые задания',reputations:'Репутации',achievements:'Достижения',titles:'Титулы',stables:'Конюшни',pets:'Питомцы',pvp:'PvP',dungeons:'Подземелья',raids:'Рейды',arenas:'Арены'
+ classes:'Классы',roles:'Боевые роли',abilities:'Способности',mobAbilities:'Способности мобов',items:'Предметы',inventory:'Инвентарь',gear:'Экипировка',professions:'Профессии',quests:'Задания',repeatableQuests:'Повторяемые задания',reputations:'Репутации',achievements:'Достижения',titles:'Титулы',stables:'Конюшни',pets:'Питомцы',pvp:'PvP',dungeons:'Подземелья',raids:'Рейды',arenas:'Арены',mobChampions:'Элитные мобы',townDecor:'Городской декор',spookyTheme:'Мрачная тема',dungeonDressing:'Украшения подземелий',infernalTheme:'Инфернальная тема'
 });
 const base=Object.freeze({
  levelPack:['classes','items','gear','abilities','mobAbilities','professions','quests','reputations','achievements','titles'],

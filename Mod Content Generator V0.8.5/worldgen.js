@@ -1,4 +1,5 @@
 import {requireResearch} from './research.js';
+import {normalizeDifficulty,encounterStats,decorationPool,lootReferencePerCamp,lootPriceCalibration,allocateDungeonLoot} from './dungeonBalance.js';
 // Spatial generation is deterministic and uses only operator APIs for writes.
 // Terrain codes are stable SDK values from sim/nav/grid.d.ts.
 import {definitions} from './data.js';
@@ -34,7 +35,11 @@ export function spatialOptions(mmos,input){
  const sim=mmos.state.sim,ui=getUi(mmos),cap=int(ui.levelCap??sim.stats?.maxLevel,1,1000,60);
  const kind=['zone','dungeon','raid','arena'].includes(input.kind)?input.kind:'zone';
  const low=int(input.level,1,cap,1),high=int(input.levelMax,low,cap,Math.min(cap,low+4));
- return {kind,seed:Number(input.seed)>>>0,count:int(input.count,1,kind==='zone'?4:3,1),level:low,levelMax:high,zoneSize:int(input.zoneSize,12,60,24),pvp:!!input.pvp};
+ const common={kind,seed:Number(input.seed)>>>0,count:int(input.count,1,kind==='zone'?4:3,1),level:low,levelMax:high,zoneSize:int(input.zoneSize,12,60,24),pvp:!!input.pvp};
+ if(!['dungeon','raid'].includes(kind))return common;
+ const quote=Number.isFinite(input.lootRefPerCamp)&&input.lootRefPerCamp>0?{perCamp:input.lootRefPerCamp,source:input.lootRefSource==='native'?'native':'heuristic'}:lootReferencePerCamp(ui,kind,low);
+ const prices=Number.isFinite(input.lootPriceScale)&&input.lootPriceScale>0?{scale:input.lootPriceScale,source:input.lootPriceSource==='native'?'native':'vendor'}:lootPriceCalibration(ui,instances(sim),definitions(sim,'items'),kind,low);
+ return {...common,difficulty:normalizeDifficulty(input.difficulty),lootRefPerCamp:quote.perCamp,lootRefSource:quote.source,lootPriceScale:prices.scale,lootPriceSource:prices.source,lootPercent:int(input.lootPercent,50,125,100)};
 }
 function activeLoot(sim,lo,hi){
  return definitions(sim,'items').filter(i=>i.kind==='gear'&&!i.shopToken&&!i.difficultyTier&&i.minLevel>=lo&&i.minLevel<=hi);
@@ -114,30 +119,77 @@ function wallBorder(b){
  const former=b.ground.slice();
  for(let y=1;y<b.height-1;y++)for(let x=1;x<b.width-1;x++)if(former[y*b.width+x]===0&&[[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dy])=>floorCodes.has(former[(y+dy)*b.width+x+dx])))b.ground[y*b.width+x]=8;
 }
-function dungeonBlueprint(opt,theme,r,mobs,loot){
+function decorateDungeon(b,rooms,theme,r,unlocks,raid){
+ const pool=decorationPool(theme.wall,unlocks),target=raid?42:24;
+ const blocked=[b.entrance,b.exit,...b.spawners],used=new Set();
+ b.decor=[];
+ // Use the room perimeter, not the corridor centre or the encounter markers.
+ // Every room gets its share, rather than a dense cluster at the entrance.
+ for(let i=0;i<rooms.length;i++){
+  const p=rooms[i],radius=p.radius,quota=Math.floor(target/rooms.length)+(i<target%rooms.length?1:0);
+  const candidates=[];
+  for(let dy=-radius;dy<=radius;dy++)for(let dx=-radius;dx<=radius;dx++){
+   if(Math.max(Math.abs(dx),Math.abs(dy))!==radius)continue;
+   const x=p.x+dx,y=p.y+dy,k=y*b.width+x;
+   if(!floorCodes.has(b.ground[k])||used.has(k)||blocked.some(q=>Math.hypot(q.x-x,q.y-y)<1.9))continue;
+   // Prefer corners then walls; don't block the view or crowd the centre.
+   const corner=Math.abs(dx)===radius&&Math.abs(dy)===radius;
+   candidates.push({x,y,k,priority:(corner?2:0)+r()});
+  }
+  candidates.sort((a,b)=>b.priority-a.priority);
+  const selected=[];
+  for(const c of candidates){
+   if(selected.length>=quota)break;
+   if(selected.some(d=>Math.hypot(d.x-c.x,d.y-c.y)<1.5))continue;
+   selected.push(c);
+  }
+  // Fill a small room's remaining quota only with distinct floor cells.
+  for(const c of candidates)if(selected.length<quota&&!selected.includes(c))selected.push(c);
+  for(const c of selected){
+   used.add(c.k);b.decor.push({x:c.x,y:c.y,kind:choose(pool,r)});
+  }
+ }
+ if(b.decor.length!==target)fail('Не удалось разместить '+target+' украшений на проходимых клетках.');
+}
+function dungeonBlueprint(opt,theme,r,mobs,loot,unlocks={}){
  const raid=opt.kind==='raid',size=raid?52:26,b=makeBlueprint(size);
  const rooms=raid?[{x:8,y:8},{x:25,y:8},{x:43,y:8},{x:43,y:25},{x:25,y:25},{x:8,y:25},{x:8,y:43},{x:25,y:43},{x:43,y:43}]:[{x:6,y:6},{x:19,y:6},{x:19,y:19},{x:6,y:19}];
- // Seed mirrors the route; rooms remain separated by walkable corridors.
  if(r()<.5)for(const p of rooms)p.x=size-1-p.x;
  if(r()<.5)for(const p of rooms)p.y=size-1-p.y;
  rooms.forEach((p,i)=>{
-  const radius=(raid?5:3)+Math.floor(r()*2);
+  const radius=p.radius=(raid?5:3)+Math.floor(r()*2);
   if(i)line(b,rooms[i-1],p,theme.floor,raid?5:3);
   paintRect(b,p.x-radius,p.y-radius,radius*2+1,radius*2+1,theme.floor);
  });
  b.entrance=pos(rooms[0]);b.exit=pos(rooms.at(-1));wallBorder(b);
- const bossRooms=new Set(raid?[3,6,8]:[3]),shuffled=loot.slice().sort((a,b)=>a.id-b.id);
- let id=1;
+ const bossRooms=new Set(raid?[3,6,8]:[3]),minLootLevel=Math.min(...loot.map(x=>x.minLevel));
+ let id=1,lastMob=null;
+ const pickMob=(boss,guard)=>{
+  const alternate=mobs.filter(m=>m.id!==lastMob),available=alternate.length?alternate:mobs;
+  const kits=available.filter(m=>list(m.abilityIds).length>0);
+  const m=choose((boss||guard)&&kits.length?kits:available,r);lastMob=m.id;return m;
+ };
+ const add=(p,i,isBoss,guard=false,second=false)=>{
+  const m=pickMob(isBoss,guard),last=i===rooms.length-1,progress=raid?Math.floor(4*i/(rooms.length-1)):i-1;
+  let level=Math.min(opt.levelMax,opt.level+progress+(isBoss?1:guard?1:0));
+  if(isBoss)level=Math.max(level,minLootLevel);
+  const stats=encounterStats(opt,{room:i,boss:isBoss,guard,second,last},unlocks);
+  b.spawners.push({id:id++,x:p.x,y:p.y,mobDefId:m.id,moveSpeed:1,minLevel:level,maxLevel:level,
+   ...stats,spawnRadius:isBoss||guard?1:2,aggroRadius:4,leashRadius:12,respawnTime:30,respawnEnabled:false,isBoss,dropTable:[],
+   ...(isBoss?{bossLook:{scale:raid?1.8:1.5,adornment:theme.wall==='ice'?'frost':theme.wall==='obsidian'?'flame':'crown'}}:{})});
+ };
  for(let i=1;i<rooms.length;i++){
-  const isBoss=bossRooms.has(i),p=rooms[i],m=choose(mobs,r),count=isBoss?1:raid?5:3;
-  const level=isBoss?Math.min(opt.levelMax,opt.level+3):Math.min(opt.levelMax,opt.level+Math.floor(i/3));const drop=shuffled.filter(x=>x.minLevel<=level);
-  const picks=drop.length?[choose(drop,r)]:[];
-  // A boss's loot is level-compatible and explicitly bound, not inherited from the mob.
-  // Portable blueprint positions are cell indices; MMOS floors fractional
-  // positions during import. Use the exact integer room centre from the start.
-  b.spawners.push({id:id++,x:p.x,y:p.y,mobDefId:m.id,moveSpeed:1,minLevel:level,maxLevel:level,maxMobs:count,spawnRadius:isBoss?1:2,aggroRadius:4,leashRadius:12,respawnTime:30,respawnEnabled:false,champion:false,isBoss,dropTable:picks.map(x=>({itemId:x.id,chance:isBoss?100:10,qtyMin:1,qtyMax:1})),...(isBoss?{bossLook:{scale:raid?1.8:1.5,adornment:'crown'}}:{})});
+  const p=rooms[i],isBoss=bossRooms.has(i);
+  if(isBoss){add(p,i,true);continue;}
+  // Two independent packs in the combat chamber, with the elite guard coming
+  // later in the route. Boss chambers have no extra overlapping trash packs.
+  const prev=rooms[i-1],delta=raid?3:2,vertical=prev.x!==p.x;
+  add({x:p.x+(vertical?0:-delta),y:p.y+(vertical?-delta:0)},i,false);
+  add({x:p.x+(vertical?0:delta),y:p.y+(vertical?delta:0)},i,false,i>1,true);
  }
+ allocateDungeonLoot(opt,b.spawners,loot,r);
  b.bossOrder=b.spawners.filter(s=>s.isBoss).map(s=>s.id);b.nextSpawnerId=id;
+ decorateDungeon(b,rooms,theme,r,unlocks,raid);
  return b;
 }
 function arenaBlueprint(theme,r){
@@ -165,6 +217,12 @@ export function validateBlueprint(row){
   if(b.spawners.length||row.spawns.length!==2||row.objectives.length||row.spawns.some(s=>!reachable(s)))fail('Недопустимая PvP-арена: '+row.name);
   for(let i=0;i<b.ground.length;i++)if(b.ground[i]!==b.ground[b.ground.length-1-i])fail('Арена несимметрична.');
  }else{
+  const placed=list(b.decor),coords=new Set();
+  for(const d of placed){
+   const key=d.x+','+d.y;
+   if(!reachable(d)||coords.has(key)||b.spawners.some(s=>s.x===d.x&&s.y===d.y)||[b.entrance,b.exit].some(p=>p&&p.x===d.x&&p.y===d.y))fail('Некорректное размещение декора: '+row.name);
+   coords.add(key);
+  }
   const bosses=b.spawners.filter(s=>s.isBoss);
   if(!bosses.length||!same(b.bossOrder,bosses.map(s=>s.id))||bosses.some(s=>s.maxMobs!==1||!s.dropTable.length))fail('Боссы должны иметь порядок и добычу: '+row.name);
  }
@@ -175,13 +233,13 @@ export function buildSpatialDraft(mmos,input){
  requireResearch(sim,opt.kind,opt);
  if(opt.kind==='zone')return{opt,rows:planZones(mmos,opt)};
  const rand=rng(opt.seed),mobs=suitableMobs(sim,opt.level,opt.levelMax),loot=activeLoot(sim,opt.level,opt.levelMax);
- if(opt.kind!=='arena'&&(!mobs.length||!loot.some(i=>i.minLevel<=Math.min(opt.levelMax,opt.level+3))))fail('Нужны активные мобы и экипировка выбранного диапазона. Сначала создайте пакет уровней.');
+ if(opt.kind!=='arena'&&(!mobs.length||!loot.length))fail('Нужны активные мобы и экипировка выбранного диапазона. Сначала создайте пакет уровней.');
  const claim=createNameAllocator(opt.seed,()=>[...instances(sim),...activeMaps(sim)].map(x=>x.name));
  const rows=[];
  for(let i=0;i<opt.count;i++){
   const t=choose(themes,rand),kind=opt.kind,raid=kind==='raid',label=kind==='arena'?'Арена':raid?'Цитадель':'Подземелье',name=claim(label+' '+t.suffix,kind,i);
   const style={kind,name,color:t.color,bgTheme:t.bg,wallTheme:t.wall,sizeClass:raid?1:0};
-  const row=kind==='arena'?{...style,status:'closed',...arenaBlueprint(t,rand)}:{...style,description:raid?'Рейд с тремя последовательными боссами.':'Подземелье с финальным боссом.',minLevel:opt.level,entryFee:0,recommendedParty:raid?10:5,lockoutMode:'days',lockoutDays:raid?7:1,portalSkin:'arch',blueprint:dungeonBlueprint(opt,t,rand,mobs,loot)};
+  const row=kind==='arena'?{...style,status:'closed',...arenaBlueprint(t,rand)}:{...style,description:raid?'Рейд с тремя последовательными боссами.':'Подземелье с финальным боссом.',minLevel:opt.level,entryFee:0,recommendedParty:raid?10:5,lockoutMode:'days',lockoutDays:raid?7:1,portalSkin:'arch',blueprint:dungeonBlueprint(opt,t,rand,mobs,loot,sim.unlocks)};
   validateBlueprint(row);rows.push(row);
  }
  return {opt,rows};
@@ -271,6 +329,10 @@ function itemDropsMatch(expected,actual){
  const normalized=ds=>list(ds).map(d=>[d.itemId,d.chance,d.qtyMin??1,d.qtyMax??1]);
  return Array.isArray(actual)&&actual.every(d=>d&&Number.isInteger(d.itemId)&&d.questId==null&&d.mountId==null&&d.petId==null&&d.weight==null&&d.picks==null)&&same(normalized(expected),normalized(actual));
 }
+function decorMatch(expected,actual){
+ const normalize=ds=>list(ds).map(d=>({x:d.x,y:d.y,kind:d.kind,rot:d.rot??0,scale:d.scale??1,tint:d.tint??null})).sort((a,b)=>a.y-b.y||a.x-b.x||String(a.kind).localeCompare(String(b.kind)));
+ return same(normalize(expected),normalize(actual));
+}
 function spatialImportMismatch(result,rows,keys,bindings){
  if(!result?.plan||!result.preview||result.errors?.length)return 'Нет подтверждённого плана.';
  const p=result.plan,arena=rows[0].kind==='arena';
@@ -292,13 +354,21 @@ function spatialImportMismatch(result,rows,keys,bindings){
    if(b.status!=='closed'||!same(a.spawns,b.spawns)||b.nextMarkerId!==a.nextMarkerId||list(b.objectives).length||list(b.blueprint.spawners).length)return a.name+': изменены статус, точки команд или объекты.';
   }else{
    for(const key of ['minLevel','recommendedParty','entryFee','lockoutDays'])if(a[key]!==b[key])return a.name+': '+describe(key,a[key],b[key]);
+   if(!decorMatch(a.blueprint.decor,b.blueprint?.decor))return a.name+': изменён декор ('+list(b.blueprint?.decor).length+' вместо '+list(a.blueprint.decor).length+').';
    const sp=list(b.blueprint?.spawners);
    if(sp.length!==a.blueprint.spawners.length)return a.name+': изменено количество лагерей.';
    for(const s of a.blueprint.spawners){
     const t=sp.find(x=>x.id===s.id),prefix=a.name+' · лагерь #'+s.id+': ';
     if(!t)return prefix+'спавнер отсутствует.';
-    for(const k of ['mobDefId','x','y','maxMobs','minLevel','maxLevel'])if(s[k]!==t[k])return prefix+describe(k,s[k],t[k]);
-    if(s.isBoss!==!!t.isBoss||!!t.respawnEnabled)return prefix+'изменены флаг босса или возрождение.';
+    for(const k of ['mobDefId','x','y','maxMobs','minLevel','maxLevel','spawnRadius','aggroRadius'])if(s[k]!==t[k])return prefix+describe(k,s[k],t[k]);
+    if(s.isBoss!==!!t.isBoss||!!t.respawnEnabled||!!s.champion!==!!t.champion||!!s.enrage!==!!t.enrage)return prefix+'изменены флаги босса, элиты, ярости или возрождения.';
+    const tierHp=x=>x.isBoss?(x.champion?8:4):x.champion?2:1;
+    const tierDamage=x=>x.champion?1.3:1;
+    for(const [k,fallback] of [['healthMult',tierHp],['autoDamageMult',tierDamage],['attackSpeedMult',()=>1]]){
+     const x=s[k]??fallback(s),y=t[k]??fallback(t);
+     if(Math.abs(x-y)>1e-6)return prefix+describe(k,x,y);
+    }
+    if(t.healthTotal!=null||list(t.variants).length)return prefix+'изменён тип масштабирования или состав лагеря.';
     if(!itemDropsMatch(s.dropTable,t.dropTable))return prefix+describe('dropTable',s.dropTable,t.dropTable);
    }
   }
