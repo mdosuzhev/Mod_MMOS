@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildSpatialDraft,prepareSpatial,commitSpatial,validateBlueprint} from '../Mod Content Generator V0.8.2/worldgen.js';
+import {buildSpatialDraft,prepareSpatial,commitSpatial,validateBlueprint} from '../Mod Content Generator V0.8.3/worldgen.js';
 function fixture({wireItem='item',wireTag=null,exemplar=false}={}){
  const sim={stats:{worldW:100,worldH:100,maxLevel:60},unlocks:{dungeons:true,raids:true,arenas:true,pvp:true},zones:[],grid:{width:100,height:140,isWalkable:(x,y)=>x>=0&&y>=0&&x<100&&y<100,terrainAt:()=>1},mobDefs:{defs:[{id:7,name:'Волк',dropTable:[{itemId:40,chance:10}]},{id:8,name:'Голем',dropTable:[]}]},items:{defs:[{id:40,name:'Лук Пепла',kind:'gear',minLevel:2,quality:1},{id:41,name:'Меч Дозора',kind:'gear',minLevel:4,quality:2},{id:42,name:'Руда',kind:'gatherable',quality:0},{id:43,name:'Хвост',kind:'gear',minLevel:30}]},professions:{defs:[{id:3,name:'Горное дело',gatherables:[{id:5,itemId:42,name:'Руда',requiredLevel:2}]}]},instances:[],pvpMaps:{defs:[]},settlements:[],npcs:[],mobSpawners:[],gatherNodes:[]};
  const game={};let writes=0,zoneId=0,pvpId=100;
@@ -19,6 +19,8 @@ function fixture({wireItem='item',wireTag=null,exemplar=false}={}){
      for(const [i,s] of t.blueprint.spawners.entries()){
       if(!Array.isArray(s.drops)||'dropTable' in s)return {errors:[{code:'badEntry',catalog:'instances',key,field:'blueprint.spawners['+i+'].drops'}]};
       if(s.mob?.catalog!=='mobs'||!s.mob.key)return {errors:[{code:'badEntry',field:'mob'}]};
+      // Real MMOS 1.x normalizes portable blueprint cells to integers.
+      s.x=Math.floor(s.x);s.y=Math.floor(s.y);
       s.mobDefId=Number(s.mob.key.split('-').at(-1));delete s.mob;
       s.dropTable=[];
       for(const [j,d] of s.drops.entries()){
@@ -123,5 +125,33 @@ test('spatial research revoked between check and commit prevents any import',()=
  const {mmos,sim,writes}=fixture(),p=prepareSpatial(mmos,buildSpatialDraft(mmos,{...opts,kind:'arena',count:1}));
  sim.unlocks.arenas=false;
  assert.throws(()=>commitSpatial(mmos,p),/Не открыты исследования: Арены/);
+ assert.equal(writes(),0);
+});
+
+test('regression: MMOS floors blueprint camp positions; integer-room generation preserves all coordinates and loot',()=>{
+ for(const kind of ['dungeon','raid']){
+  const {mmos,writes}=fixture();
+  const draft=buildSpatialDraft(mmos,{...opts,kind,count:1});
+  assert.ok(draft.rows[0].blueprint.spawners.every(s=>Number.isInteger(s.x)&&Number.isInteger(s.y)));
+  const prepared=prepareSpatial(mmos,draft);
+  // Reproduce user's original half-cell bug: the parser accepts the old shape,
+  // but returns a different x/y. The generator now authors native cells.
+  const raw=JSON.parse(prepared.raw);
+  const old=raw.entries.instances[0].blueprint.spawners[0];
+  const originalX=old.x,originalY=old.y;old.x+=.5;old.y+=.5;
+  const native=mmos.game.planContentPackImport(JSON.stringify(raw)).plan.instanceTemplates[0].template.blueprint.spawners[0];
+  assert.equal(native.x,originalX);assert.equal(native.y,originalY);
+  assert.notEqual(old.x,native.x);assert.notEqual(old.y,native.y);
+  const invalid=structuredClone(draft.rows[0]);invalid.blueprint.spawners[0].x+=.5;
+  assert.throws(()=>validateBlueprint(invalid),/целыми клетками/);
+  assert.equal(writes(),0);
+  assert.equal(commitSpatial(mmos,prepared).count,1);
+ }
+});
+test('native planner moving a camp to another integer cell still blocks import',()=>{
+ const {mmos,writes}=fixture(),draft=buildSpatialDraft(mmos,{...opts,kind:'dungeon',count:1});
+ const original=mmos.game.planContentPackImport;
+ mmos.game.planContentPackImport=(raw,o)=>{const p=original(raw,o);const s=p.plan?.instanceTemplates[0]?.template.blueprint.spawners[0];if(s)s.x++;return p;};
+ assert.throws(()=>prepareSpatial(mmos,draft),/лагерь #1: x/);
  assert.equal(writes(),0);
 });

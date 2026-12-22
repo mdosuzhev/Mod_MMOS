@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {baseRequirements,baseMissing,requirementsFor,optionRequirements,requireResearch,defaultsForResearch,researchSignature} from '../Mod Content Generator V0.8.2/research.js';
-import {generateData} from '../Mod Content Generator V0.8.2/data.js';
-import {nativeRows,levelRows} from '../Mod Content Generator V0.8.2/batch.js';
-import {activate,deactivate} from '../Mod Content Generator V0.8.2/main.js';
+import {baseRequirements,baseMissing,requirementsFor,optionRequirements,requireResearch,defaultsForResearch,researchSignature} from '../Mod Content Generator V0.8.3/research.js';
+import {generateData} from '../Mod Content Generator V0.8.3/data.js';
+import {nativeRows,levelRows} from '../Mod Content Generator V0.8.3/batch.js';
+import {activate,deactivate} from '../Mod Content Generator V0.8.3/main.js';
 
 test('base generators open independently and optional research does not lock basic content',()=>{
  const sim={unlocks:{classes:false,items:false,gear:false,professions:false,abilities:false,mobAbilities:false,pvp:false,pets:false,stables:false,dungeons:false,raids:false,arenas:false}};
@@ -67,7 +67,7 @@ function mockUi(){
 }
 test('in-window technology cards unlock live; locked actions absent, optional controls stay gated',()=>{
  const ui=mockUi();
- assert.ok(ui.toolbar.glyph!=='✦');
+ assert.equal(ui.toolbar.glyph,'🎲');
  assert.ok(ui.find('button','🔒 Классы'));
  assert.equal(ui.find('button','Сгенерировать'),undefined);
  ui.sim.research.activeKey='classes';ui.refresh();assert.ok(ui.find('span','изучается'));

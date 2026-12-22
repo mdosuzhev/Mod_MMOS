@@ -128,7 +128,7 @@ export function activate(mmos) {
      const b=row.blueprint;
      for(let y=0;y<b.height;y++)for(let x=0;x<b.width;){const k=b.ground[y*b.width+x];let end=x+1;while(end<b.width&&b.ground[y*b.width+end]===k)end++;children.push(h('rect',{key:y+'-'+x,x,y,width:end-x,height:1,fill:palette[k]||'#b0b0b0'}));x=end;}
      const marks=row.kind==='arena'?row.spawns.map((p,i)=>({...p,c:i?'#df6e57':'#63a9ec',label:String(i+1)})):[{...b.entrance,c:'#4ba86e',label:'В'},...b.spawners.map(p=>({...p,c:p.isBoss?'#bd5bd2':'#c95b45',label:p.isBoss?'Б':''})),{...b.exit,c:'#e5bf63',label:'X'}];
-     marks.forEach((p,i)=>{children.push(h('circle',{key:'m'+i,cx:p.x+.15,cy:p.y+.15,r:row.kind==='raid'?1.1:.7,fill:p.c,stroke:'#222',strokeWidth:.12}));if(p.label)children.push(h('text',{key:'t'+i,x:p.x+.15,y:p.y+.48,fontSize:row.kind==='raid'?1.4:1,textAnchor:'middle',fill:'#fff'},p.label));});
+     marks.forEach((p,i)=>{children.push(h('circle',{key:'m'+i,cx:p.x+.5,cy:p.y+.5,r:row.kind==='raid'?1.1:.7,fill:p.c,stroke:'#222',strokeWidth:.12}));if(p.label)children.push(h('text',{key:'t'+i,x:p.x+.5,y:p.y+.83,fontSize:row.kind==='raid'?1.4:1,textAnchor:'middle',fill:'#fff'},p.label));});
      return h('svg',{viewBox:'0 0 '+b.width+' '+b.height,width:240,height:220},...children);
     };
     const focus=p=>typeof mmos.game.focusWorld==='function'&&h('button',{onClick:()=>mmos.game.focusWorld(p.x,p.y)},'К точке');

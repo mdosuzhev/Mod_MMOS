@@ -133,7 +133,9 @@ function dungeonBlueprint(opt,theme,r,mobs,loot){
   const level=isBoss?Math.min(opt.levelMax,opt.level+3):Math.min(opt.levelMax,opt.level+Math.floor(i/3));const drop=shuffled.filter(x=>x.minLevel<=level);
   const picks=drop.length?[choose(drop,r)]:[];
   // A boss's loot is level-compatible and explicitly bound, not inherited from the mob.
-  b.spawners.push({id:id++,x:p.x+.5,y:p.y+.5,mobDefId:m.id,moveSpeed:1,minLevel:level,maxLevel:level,maxMobs:count,spawnRadius:isBoss?1:2,aggroRadius:4,leashRadius:12,respawnTime:30,respawnEnabled:false,champion:false,isBoss,dropTable:picks.map(x=>({itemId:x.id,chance:isBoss?100:10,qtyMin:1,qtyMax:1})),...(isBoss?{bossLook:{scale:raid?1.8:1.5,adornment:'crown'}}:{})});
+  // Portable blueprint positions are cell indices; MMOS floors fractional
+  // positions during import. Use the exact integer room centre from the start.
+  b.spawners.push({id:id++,x:p.x,y:p.y,mobDefId:m.id,moveSpeed:1,minLevel:level,maxLevel:level,maxMobs:count,spawnRadius:isBoss?1:2,aggroRadius:4,leashRadius:12,respawnTime:30,respawnEnabled:false,champion:false,isBoss,dropTable:picks.map(x=>({itemId:x.id,chance:isBoss?100:10,qtyMin:1,qtyMax:1})),...(isBoss?{bossLook:{scale:raid?1.8:1.5,adornment:'crown'}}:{})});
  }
  b.bossOrder=b.spawners.filter(s=>s.isBoss).map(s=>s.id);b.nextSpawnerId=id;
  return b;
@@ -150,13 +152,14 @@ function arenaBlueprint(theme,r){
  return {blueprint:b,spawns:[{id:1,x:4,y:13,facing:2},{id:2,x:21,y:12,facing:6}],objectives:[],nextMarkerId:3};
 }
 export function validateBlueprint(row){
- const b=row.blueprint,ok=(x,y)=>x>=0&&y>=0&&x<b.width&&y<b.height&&floorCodes.has(b.ground[y*b.width+x]);
+ const b=row.blueprint,inBounds=(x,y)=>Number.isInteger(x)&&Number.isInteger(y)&&x>=0&&y>=0&&x<b.width&&y<b.height,ok=(x,y)=>inBounds(x,y)&&floorCodes.has(b.ground[y*b.width+x]);
  if(b.ground.length!==b.width*b.height||!ok(b.entrance.x,b.entrance.y))fail('Некорректное поле или вход: '+row.name);
  const queue=[b.entrance],seen=new Set([b.entrance.y*b.width+b.entrance.x]);
  for(let i=0;i<queue.length;i++)for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
   const x=queue[i].x+dx,y=queue[i].y+dy,k=y*b.width+x;if(ok(x,y)&&!seen.has(k)){seen.add(k);queue.push({x,y});}
  }
- const reachable=p=>seen.has(Math.floor(p.y)*b.width+Math.floor(p.x));
+ const reachable=p=>inBounds(p.x,p.y)&&seen.has(p.y*b.width+p.x);
+ if(b.spawners.some(s=>!Number.isInteger(s.x)||!Number.isInteger(s.y)))fail('Координаты лагерей должны быть целыми клетками: '+row.name);
  if(b.ground.some((c,i)=>floorCodes.has(c)&&!seen.has(i))||b.exit&&!reachable(b.exit)||b.spawners.some(s=>!reachable(s)))fail('Есть непроходимая комната или точка: '+row.name);
  if(row.kind==='arena'){
   if(b.spawners.length||row.spawns.length!==2||row.objectives.length||row.spawns.some(s=>!reachable(s)))fail('Недопустимая PvP-арена: '+row.name);
@@ -327,7 +330,7 @@ function planPack(mmos,draft){
   if(result?.plan&&!result.errors?.length&&!mismatch)mismatch=issue;
   if(result?.errors?.length)errors.push(JSON.stringify(result.errors).slice(0,1200));
  }
- fail('Игра не подтвердила формат пространственного пакета. '+(mismatch?'Формат принят, но игра изменила параметры или не подтвердила связи: '+mismatch:errors.find(e=>e.includes('.drops['))||errors.find(e=>e.includes('.drops'))||errors[0]||'Связи, размеры или параметры изменились в плане.')+' Создайте один пробный '+(arena?'макет арены':'портал с мобом/добычей')+' в редакторе и повторите проверку.');
+ fail('Игра не подтвердила формат пространственного пакета. '+(mismatch?'Формат принят, но игра изменила параметры или не подтвердила связи: '+mismatch:errors.find(e=>e.includes('.drops['))||errors.find(e=>e.includes('.drops'))||errors[0]||'Связи, размеры или параметры изменились в плане.')+(mismatch?' Изменения не внесены.':' Создайте один пробный '+(arena?'макет арены':'портал с мобом/добычей')+' в редакторе и повторите проверку.'));
 }
 export function prepareSpatial(mmos,draft){
  const fresh=buildSpatialDraft(mmos,draft.opt);
